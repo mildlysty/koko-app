@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut, X, Heart, Repeat, Send, Check } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut, X, Heart, Repeat, Send, BarChart2 } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -18,12 +18,10 @@ export default function HomePage() {
   const [userProfile, setUserProfile] = useState<any>(null);
   const [userId, setUserId] = useState<string | null>(null);
 
-  // Notifications State
   const [notifications, setNotifications] = useState<any[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
-  // Reply Modal State
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [newReply, setNewReply] = useState("");
@@ -36,11 +34,12 @@ export default function HomePage() {
     checkUser();
     fetchPosts();
 
-    // Real-time Updates (Feed, Likes, Replies, Notifications)
+    // 🔥 REAL-TIME LIVE FEED: Posts, Likes, Replies, Reposts, Notifications
     const channel = supabase
       .channel('schema-db-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => {
         fetchPosts(); 
         if (replyingTo) fetchReplies(replyingTo.id); 
@@ -64,30 +63,24 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
+    // Fetch posts, likes, reply counts, repost counts, and views
     const { data: postsData } = await supabase
       .from("posts")
-      .select(`*, likes (user_id), replies (count)`)
+      .select(`*, likes (user_id), replies (count), reposts (user_id)`)
       .order("created_at", { ascending: false });
     if (postsData) setPosts(postsData);
     setLoading(false);
   };
 
   const fetchReplies = async (postId: number) => {
-    const { data } = await supabase
-      .from("replies").select("*").eq("post_id", postId).order("created_at", { ascending: true });
+    const { data } = await supabase.from("replies").select("*").eq("post_id", postId).order("created_at", { ascending: true });
     if (data) setReplies(data);
   };
 
   const fetchNotifications = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-
-    const { data } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("user_id", session.user.id)
-      .order("created_at", { ascending: false });
-    
+    const { data } = await supabase.from("notifications").select("*").eq("user_id", session.user.id).order("created_at", { ascending: false });
     if (data) setNotifications(data);
   };
 
@@ -95,9 +88,8 @@ export default function HomePage() {
     if (unreadCount === 0) return;
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-
     await supabase.from("notifications").update({ is_read: true }).eq("user_id", session.user.id).eq("is_read", false);
-    fetchNotifications(); // Refresh list to remove red dot
+    fetchNotifications();
   };
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -138,13 +130,11 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
 
-    // 1. Insert Reply
     const { error } = await supabase.from("replies").insert([{
       post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url
     }]);
 
     if (!error) {
-      // 2. Create Notification for the post owner (if it's not your own post)
       if (replyingTo.user_id !== userId) {
         await supabase.from("notifications").insert([{
           user_id: replyingTo.user_id, actor_name: userProfile.full_name, actor_avatar: userProfile.avatar_url, 
@@ -159,7 +149,6 @@ export default function HomePage() {
   const handleLike = async (post: any, isLikedByMe: boolean) => {
     if (!userId) return;
 
-    // Optimistic UI Update
     setPosts((prevPosts) => prevPosts.map((p) => {
       if (p.id === post.id) {
         if (isLikedByMe) return { ...p, likes: p.likes.filter((l: any) => l.user_id !== userId) };
@@ -172,7 +161,6 @@ export default function HomePage() {
       await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     } else {
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
-      // Create Notification for the post owner (if it's not your own post)
       if (post.user_id !== userId) {
         await supabase.from("notifications").insert([{
           user_id: post.user_id, actor_name: userProfile.full_name, actor_avatar: userProfile.avatar_url, 
@@ -182,7 +170,35 @@ export default function HomePage() {
     }
   };
 
-  const openReplyModal = (post: any) => { setReplyingTo(post); setReplies([]); fetchReplies(post.id); };
+  const handleRepost = async (post: any, isRepostedByMe: boolean) => {
+    if (!userId) return;
+
+    // Optimistic UI Update
+    setPosts((prevPosts) => prevPosts.map((p) => {
+      if (p.id === post.id) {
+        if (isRepostedByMe) return { ...p, reposts: p.reposts.filter((r: any) => r.user_id !== userId) };
+        return { ...p, reposts: [...p.reposts, { user_id: userId }] };
+      }
+      return p;
+    }));
+
+    if (isRepostedByMe) {
+      await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
+    } else {
+      await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]);
+      toast.success("Reposted!");
+    }
+  };
+
+  const openReplyModal = async (post: any) => { 
+    setReplyingTo(post); 
+    setReplies([]); 
+    fetchReplies(post.id); 
+    // Increase view count when someone opens the post
+    await supabase.rpc('increment_post_views', { post_id_param: post.id });
+    fetchPosts();
+  };
+  
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
 
   const formatTime = (dateString: string) => {
@@ -216,7 +232,6 @@ export default function HomePage() {
                 <Search size={26} /> <span className="hidden lg:block">Explore</span>
               </div>
               
-              {/* NOTIFICATION BUTTON */}
               <button onClick={() => { setShowNotifications(true); markNotificationsAsRead(); }} className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative">
                   <Bell size={26} />
@@ -289,6 +304,9 @@ export default function HomePage() {
             const isLikedByMe = post.likes?.some((like: any) => like.user_id === userId);
             const likeCount = post.likes?.length || 0;
             const replyCount = post.replies?.[0]?.count || 0;
+            const isRepostedByMe = post.reposts?.some((repost: any) => repost.user_id === userId);
+            const repostCount = post.reposts?.length || 0;
+            const viewCount = post.views || 0;
 
             return (
               <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer">
@@ -307,18 +325,27 @@ export default function HomePage() {
                     </div>
                   )}
                   
+                  {/* INTERACTION BAR (X Style) */}
                   <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
+                    
                     <button onClick={() => openReplyModal(post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group">
                       <div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div>
                       <span>{replyCount > 0 ? replyCount : ""}</span>
                     </button>
-                    <button className="hover:text-green-400 transition flex items-center gap-1 text-sm group">
+                    
+                    <button onClick={() => handleRepost(post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}>
                       <div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div>
-                      <span>0</span>
+                      <span>{repostCount > 0 ? repostCount : ""}</span>
                     </button>
+                    
                     <button onClick={() => handleLike(post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}>
                       <div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div>
                       <span>{likeCount > 0 ? likeCount : ""}</span>
+                    </button>
+
+                    <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group">
+                      <div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><BarChart2 size={18}/></div>
+                      <span>{viewCount > 0 ? viewCount : ""}</span>
                     </button>
                   </div>
                 </div>
@@ -340,6 +367,8 @@ export default function HomePage() {
         </aside>
       </div>
 
+      {/* MODALS (Notifications & Replies from previous step) ... (Keep exactly as they are)*/}
+      
       {/* NOTIFICATIONS MODAL */}
       {showNotifications && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -370,7 +399,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* REPLY MODAL (From previous step) */}
+      {/* REPLY MODAL */}
       {replyingTo && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
