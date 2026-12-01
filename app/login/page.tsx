@@ -49,7 +49,7 @@ export default function LoginPage() {
     if (isSignUp) {
       const cleanUsername = username.toLowerCase().trim();
 
-      // 1. Check if username already exists in the database
+      // Check if username exists
       const { data: existingUser } = await supabase
         .from("profiles")
         .select("username")
@@ -57,35 +57,32 @@ export default function LoginPage() {
         .single();
 
       if (existingUser) {
-        setErrorMsg("This username is already taken. Please choose another one.");
+        setErrorMsg("This username is already taken.");
         toast.error("This username is already taken.");
         return;
       }
 
-      // 2. Sign up the user
-      const { data, error } = await supabase.auth.signUp({ email, password });
+      // Pass the username in the metadata so the database trigger can read it
+      const { error } = await supabase.auth.signUp({ 
+        email, 
+        password,
+        options: {
+          data: {
+            username: cleanUsername,
+            full_name: username // Keeping the original casing for display
+          }
+        }
+      });
+
       if (error) {
         setErrorMsg(error.message);
         toast.error(error.message);
         return;
       }
-
-      // 3. Create their profile
-      if (data.user) {
-        const { error: profileError } = await supabase.from("profiles").insert([
-          { id: data.user.id, username: cleanUsername, full_name: username }
-        ]);
-        
-        if (profileError) {
-          console.error("Profile creation error:", profileError.message);
-          toast.error("Error saving profile: " + profileError.message);
-          return;
-        }
-      }
       
       toast.success("Account created! You can now log in.");
       setIsSignUp(false);
-      setPassword(""); // Clear password field
+      setPassword(""); 
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
