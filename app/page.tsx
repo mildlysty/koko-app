@@ -1,69 +1,137 @@
-import Image from "next/image";
+// FIX: Renamed the icon to 'HomeIcon' so it doesn't clash with the page name
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo } from "lucide-react";
 
-export default function Home() {
+// FIX: Renamed the function to 'HomePage'
+export default function HomePage() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="flex w-full selection:bg-green-500/30">
+      
+      {/* 1. DESKTOP SIDEBAR */}
+      <aside className="hidden md:flex flex-col w-64 lg:w-72 p-4 border-r border-gray-800 sticky top-0 h-screen justify-between">
+        <div>
+          {/* Logo */}
+          <div className="flex items-center gap-3 mb-8 px-2 cursor-pointer">
+            <div className="w-10 h-10 bg-green-500 rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(34,197,94,0.4)]">
+               <span className="text-black font-black text-xl">K</span>
+            </div>
+            <h1 className="text-2xl font-black tracking-widest">KOKO</h1>
+          </div>
+
+          {/* Nav Links */}
+          <nav className="space-y-1 text-lg font-medium">
+            <div className="p-3 bg-gray-800/50 text-green-500 rounded-xl cursor-pointer flex items-center gap-4">
+              <HomeIcon size={24} /> <span>Home</span>
+            </div>
+            <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
+              <Search size={24} /> <span>Explore</span>
+            </div>
+            <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
+              <Bell size={24} /> <span>Notifications</span>
+            </div>
+            <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
+              <Mail size={24} /> <span>Messages</span>
+            </div>
+            <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
+              <User size={24} /> <span>Profile</span>
+            </div>
+          </nav>
+
+          {/* Post Button Desktop */}
+          <button className="mt-8 w-full bg-green-500 text-black font-bold text-lg py-3 rounded-full hover:bg-green-400 transition shadow-[0_0_15px_rgba(34,197,94,0.3)]">
+            Post
+          </button>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+
+        {/* User Profile Bottom */}
+        <div className="flex items-center gap-3 p-3 hover:bg-gray-800/50 rounded-full cursor-pointer transition">
+          <div className="w-10 h-10 bg-gray-700 rounded-full"></div>
+          <div>
+            <p className="font-bold text-sm">Your Name</p>
+            <p className="text-gray-500 text-sm">@username</p>
+          </div>
+        </div>
+      </aside>
+
+      {/* 2. MAIN FEED */}
+      <main className="flex-1 border-r border-gray-800 pb-20 md:pb-0 min-h-screen">
+        {/* Top Header */}
+        <header className="sticky top-0 bg-[#0F172A]/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex justify-between items-center cursor-pointer">
+          <h2 className="text-xl font-bold">Home</h2>
+          <div className="md:hidden w-8 h-8 bg-green-500 rounded-lg flex items-center justify-center text-black font-black">
+            K
+          </div>
+        </header>
+
+        {/* Post Input Box */}
+        <div className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition">
+          <div className="w-10 h-10 bg-gray-700 rounded-full flex-shrink-0 cursor-pointer"></div>
+          <div className="w-full flex flex-col">
+            <input 
+              type="text" 
+              placeholder="What's happening?!" 
+              className="bg-transparent w-full outline-none text-xl placeholder-gray-600 py-2"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            <div className="flex justify-between items-center mt-4 border-t border-gray-800 pt-3">
+              <div className="flex gap-4 text-green-500">
+                <button className="hover:bg-green-500/10 p-2 rounded-full transition"><ImageIcon size={20} /></button>
+                <button className="hover:bg-green-500/10 p-2 rounded-full transition"><ListTodo size={20} /></button>
+                <button className="hover:bg-green-500/10 p-2 rounded-full transition"><Smile size={20} /></button>
+              </div>
+              <button className="bg-green-500 text-black font-bold px-5 py-1.5 rounded-full hover:bg-green-400 transition disabled:opacity-50">
+                Post
+              </button>
+            </div>
+          </div>
         </div>
+
+        {/* Dummy Feed Posts */}
+        {[1, 2, 3].map((post) => (
+          <div key={post} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer">
+            <div className="w-10 h-10 bg-gray-700 rounded-full flex-shrink-0"></div>
+            <div className="w-full">
+              <div className="flex items-center gap-2">
+                <span className="font-bold hover:underline">Koko User {post}</span>
+                <span className="text-gray-500 text-sm">@user{post} · 2m</span>
+              </div>
+              <p className="mt-1 text-[15px] leading-relaxed">This is a live feed test on KOKO! The UI is clean, premium, and 100% free for everyone. 🚀 Let's build the best social app.</p>
+              
+              {/* Interaction Buttons */}
+              <div className="flex justify-between mt-3 text-gray-500 max-w-md">
+                <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm"><Mail size={16}/> 12</button>
+                <button className="hover:text-green-400 transition flex items-center gap-1 text-sm"><ListTodo size={16}/> 4</button>
+                <button className="hover:text-pink-500 transition flex items-center gap-1 text-sm"><Smile size={16}/> 45</button>
+              </div>
+            </div>
+          </div>
+        ))}
       </main>
+
+      {/* 3. RIGHT SIDEBAR */}
+      <aside className="hidden lg:block w-80 p-4">
+        <div className="bg-gray-900/50 border border-gray-800 rounded-2xl p-4 sticky top-4">
+          <h3 className="font-bold text-xl mb-4">Trends for you</h3>
+          <div className="space-y-4 cursor-pointer">
+            <div className="hover:bg-gray-800/50 p-2 -m-2 rounded-lg transition">
+              <p className="text-gray-500 text-xs">Trending in Tech</p>
+              <p className="font-bold mt-0.5">#KOKO</p>
+              <p className="text-gray-500 text-xs mt-0.5">15.4K posts</p>
+            </div>
+            <div className="hover:bg-gray-800/50 p-2 -m-2 rounded-lg transition">
+              <p className="text-gray-500 text-xs">Free Speech</p>
+              <p className="font-bold mt-0.5">#AllFree</p>
+              <p className="text-gray-500 text-xs mt-0.5">50.2K posts</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* 4. MOBILE BOTTOM NAVIGATION */}
+      <nav className="md:hidden fixed bottom-0 w-full bg-[#0F172A]/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
+        <HomeIcon size={26} className="text-green-500" />
+        <Search size={26} className="hover:text-white transition" />
+        <Bell size={26} className="hover:text-white transition" />
+        <Mail size={26} className="hover:text-white transition" />
+      </nav>
     </div>
   );
 }
