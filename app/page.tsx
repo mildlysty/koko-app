@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut, X, Heart } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut, X, Heart, Repeat } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -23,6 +23,29 @@ export default function HomePage() {
   useEffect(() => {
     checkUser();
     fetchPosts();
+
+    // 🔥 REAL-TIME LIVE FEED SUBSCRIPTION
+    const channel = supabase
+      .channel('schema-db-changes')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'posts' },
+        () => {
+          fetchPosts(); // Refresh feed when someone posts or deletes
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'likes' },
+        () => {
+          fetchPosts(); // Refresh feed when someone likes a post
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   const checkUser = async () => {
@@ -37,6 +60,7 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
+    // Fetch posts, user profiles, and likes
     const { data: postsData } = await supabase
       .from("posts")
       .select(`*, likes (user_id)`)
@@ -55,25 +79,32 @@ export default function HomePage() {
   };
 
   const handlePost = async () => {
-    if ((!newPost.trim() && !imageFile) || !userProfile || newPost.length > 280) return;
+    if ((!newPost.trim() && !imageFile) || !userProfile || newPost.length > 280 || !userId) return;
     setIsPosting(true);
 
     let uploadedImageUrl = null;
 
+    // 1. Upload Image
     if (imageFile) {
       const fileExt = imageFile.name.split('.').pop();
       const fileName = `${Math.random()}.${fileExt}`;
       const { error: uploadError } = await supabase.storage.from('media').upload(`posts/${fileName}`, imageFile);
       
-      if (!uploadError) {
-        const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`);
-        uploadedImageUrl = data.publicUrl;
+      if (uploadError) {
+        toast.error("Image upload failed: " + uploadError.message);
+        setIsPosting(false);
+        return;
       }
+      
+      const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`);
+      uploadedImageUrl = data.publicUrl;
     }
 
+    // 2. Insert Post
     const { error } = await supabase.from("posts").insert([{ 
       content: newPost, 
       user_name: userProfile.username,
+      user_id: userId, // Ensure user_id is saved
       image_url: uploadedImageUrl,
       avatar_url: userProfile.avatar_url
     }]);
@@ -85,7 +116,7 @@ export default function HomePage() {
       fetchPosts();
       toast.success("Post published!");
     } else {
-      toast.error("Failed to publish post.");
+      toast.error("Failed to publish: " + error.message);
     }
     setIsPosting(false);
   };
@@ -93,6 +124,7 @@ export default function HomePage() {
   const handleLike = async (postId: number, isLikedByMe: boolean) => {
     if (!userId) return;
 
+    // Optimistic UI Update
     setPosts((prevPosts) =>
       prevPosts.map((post) => {
         if (post.id === postId) {
@@ -147,8 +179,6 @@ export default function HomePage() {
               <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
                 <Search size={24} /> <span>Explore</span>
               </div>
-              
-              {/* FIXED LINK TO PROFILE */}
               {userProfile && (
                 <Link href={`/profile/${userProfile.username}`} className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
                   <User size={24} /> <span>Profile</span>
@@ -225,7 +255,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Real Feed Posts */}
+          {/* Live Feed Posts */}
           {loading ? (
             <div className="p-8 text-center text-gray-500">Loading posts...</div>
           ) : posts.length === 0 ? (
@@ -256,16 +286,26 @@ export default function HomePage() {
                       </div>
                     )}
                     
+                    {/* X-STYLE INTERACTION BAR */}
                     <div className="flex justify-between mt-3 text-gray-500 max-w-md">
-                      <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm"><Mail size={16}/> 0</button>
-                      <button className="hover:text-green-400 transition flex items-center gap-1 text-sm"><ListTodo size={16}/> 0</button>
+                      <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group">
+                        <div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div>
+                        <span>0</span>
+                      </button>
                       
+                      <button className="hover:text-green-400 transition flex items-center gap-1 text-sm group">
+                        <div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div>
+                        <span>0</span>
+                      </button>
+
                       <button 
                         onClick={() => handleLike(post.id, isLikedByMe)}
-                        className={`transition flex items-center gap-1 text-sm ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}
+                        className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}
                       >
-                        <Heart size={16} fill={isLikedByMe ? "currentColor" : "none"} /> 
-                        {likeCount > 0 ? likeCount : ""}
+                        <div className="p-2 rounded-full group-hover:bg-pink-500/10 transition">
+                          <Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} />
+                        </div>
+                        <span>{likeCount > 0 ? likeCount : ""}</span>
                       </button>
                     </div>
                   </div>
