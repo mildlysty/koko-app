@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut, X, Heart, Repeat, Send, BarChart2 } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -18,10 +18,18 @@ export default function HomePage() {
   const [userProfile, setUserProfile] = useState<any>(null);
   const [userId, setUserId] = useState<string | null>(null);
 
+  // Moderation State
+  const [activeMenu, setActiveMenu] = useState<number | null>(null);
+  const [mutedUsers, setMutedUsers] = useState<string[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
+  const [postToDelete, setPostToDelete] = useState<number | null>(null);
+
+  // Notifications State
   const [notifications, setNotifications] = useState<any[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
+  // Reply Modal State
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [newReply, setNewReply] = useState("");
@@ -34,7 +42,6 @@ export default function HomePage() {
     checkUser();
     fetchPosts();
 
-    // 🔥 REAL-TIME LIVE FEED: Posts, Likes, Replies, Reposts, Notifications
     const channel = supabase
       .channel('schema-db-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
@@ -59,11 +66,19 @@ export default function HomePage() {
     if (data) {
       setUserProfile(data);
       fetchNotifications();
+      fetchModerationLists(session.user.id);
     }
   };
 
+  const fetchModerationLists = async (uid: string) => {
+    const { data: mutes } = await supabase.from('mutes').select('muted_user_id').eq('user_id', uid);
+    const { data: blocks } = await supabase.from('blocks').select('blocked_user_id').eq('user_id', uid);
+    
+    if (mutes) setMutedUsers(mutes.map(m => m.muted_user_id));
+    if (blocks) setBlockedUsers(blocks.map(b => b.blocked_user_id));
+  };
+
   const fetchPosts = async () => {
-    // Fetch posts, likes, reply counts, repost counts, and views
     const { data: postsData } = await supabase
       .from("posts")
       .select(`*, likes (user_id), replies (count), reposts (user_id)`)
@@ -148,7 +163,6 @@ export default function HomePage() {
 
   const handleLike = async (post: any, isLikedByMe: boolean) => {
     if (!userId) return;
-
     setPosts((prevPosts) => prevPosts.map((p) => {
       if (p.id === post.id) {
         if (isLikedByMe) return { ...p, likes: p.likes.filter((l: any) => l.user_id !== userId) };
@@ -172,8 +186,6 @@ export default function HomePage() {
 
   const handleRepost = async (post: any, isRepostedByMe: boolean) => {
     if (!userId) return;
-
-    // Optimistic UI Update
     setPosts((prevPosts) => prevPosts.map((p) => {
       if (p.id === post.id) {
         if (isRepostedByMe) return { ...p, reposts: p.reposts.filter((r: any) => r.user_id !== userId) };
@@ -190,11 +202,47 @@ export default function HomePage() {
     }
   };
 
+  // --- MODERATION ACTIONS ---
+
+  const confirmDeletePost = async () => {
+    if (!postToDelete) return;
+    const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
+    if (!error) {
+      toast.success("Post deleted.");
+      fetchPosts();
+    } else {
+      toast.error("Failed to delete post.");
+    }
+    setPostToDelete(null);
+  };
+
+  const handleMute = async (targetUserId: string) => {
+    if (!userId) return;
+    await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]);
+    setMutedUsers([...mutedUsers, targetUserId]);
+    setActiveMenu(null);
+    toast.success("User muted. Their posts are now hidden.");
+  };
+
+  const handleBlock = async (targetUserId: string) => {
+    if (!userId) return;
+    await supabase.from('blocks').insert([{ user_id: userId, blocked_user_id: targetUserId }]);
+    setBlockedUsers([...blockedUsers, targetUserId]);
+    setActiveMenu(null);
+    toast.success("User blocked.");
+  };
+
+  const handleReport = async (postId: number) => {
+    if (!userId) return;
+    await supabase.from('reports').insert([{ reporter_id: userId, post_id: postId, reason: "Inappropriate content" }]);
+    setActiveMenu(null);
+    toast.success("Post reported. Thank you for keeping KOKO safe.");
+  };
+
   const openReplyModal = async (post: any) => { 
     setReplyingTo(post); 
     setReplies([]); 
     fetchReplies(post.id); 
-    // Increase view count when someone opens the post
     await supabase.rpc('increment_post_views', { post_id_param: post.id });
     fetchPosts();
   };
@@ -215,7 +263,7 @@ export default function HomePage() {
     <>
       <Toaster position="top-center" richColors />
       
-      <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full">
+      <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full" onClick={() => setActiveMenu(null)}>
         
         {/* LEFT SIDEBAR */}
         <aside className="hidden md:flex flex-col w-[68px] lg:w-[275px] p-2 lg:p-4 sticky top-0 h-screen justify-between border-r border-gray-800 flex-shrink-0">
@@ -300,7 +348,9 @@ export default function HomePage() {
           {/* Feed Posts */}
           {loading ? (
             <div className="p-8 text-center text-gray-500">Loading posts...</div>
-          ) : posts.map((post) => {
+          ) : posts
+              .filter(post => !mutedUsers.includes(post.user_id) && !blockedUsers.includes(post.user_id)) // FILTER MUTED/BLOCKED
+              .map((post) => {
             const isLikedByMe = post.likes?.some((like: any) => like.user_id === userId);
             const likeCount = post.likes?.length || 0;
             const replyCount = post.replies?.[0]?.count || 0;
@@ -309,15 +359,48 @@ export default function HomePage() {
             const viewCount = post.views || 0;
 
             return (
-              <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer">
+              <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative">
                 <Link href={`/profile/${post.user_name}`} className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden hover:opacity-80 transition">
                   <img src={post.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
                 </Link>
                 <div className="w-full">
-                  <div className="flex items-center gap-1">
-                    <Link href={`/profile/${post.user_name}`} className="font-bold hover:underline text-white">{post.user_name}</Link>
-                    <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {formatTime(post.created_at)}</span>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1">
+                      <Link href={`/profile/${post.user_name}`} className="font-bold hover:underline text-white">{post.user_name}</Link>
+                      <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {formatTime(post.created_at)}</span>
+                    </div>
+                    
+                    {/* 3-DOT MENU BUTTON */}
+                    <div className="relative">
+                      <button onClick={(e) => { e.stopPropagation(); setActiveMenu(activeMenu === post.id ? null : post.id); }} className="text-gray-500 hover:text-green-500 transition p-1 rounded-full hover:bg-green-500/10">
+                        <MoreHorizontal size={18} />
+                      </button>
+                      
+                      {/* DROPDOWN MENU */}
+                      {activeMenu === post.id && (
+                        <div className="absolute right-0 top-8 w-48 bg-black border border-gray-800 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
+                          {post.user_id === userId ? (
+                            <button onClick={() => { setPostToDelete(post.id); setActiveMenu(null); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 transition flex items-center gap-3">
+                              <Trash2 size={18} /> Delete Post
+                            </button>
+                          ) : (
+                            <>
+                              <button onClick={() => handleMute(post.user_id)} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 transition flex items-center gap-3">
+                                <VolumeX size={18} /> Mute @{post.user_name}
+                              </button>
+                              <button onClick={() => handleBlock(post.user_id)} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 transition flex items-center gap-3">
+                                <ShieldAlert size={18} /> Block @{post.user_name}
+                              </button>
+                              <button onClick={() => handleReport(post.id)} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 transition flex items-center gap-3">
+                                <Flag size={18} /> Report Post
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
+
                   {post.content && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap text-white">{post.content}</p>}
                   {post.image_url && (
                     <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800">
@@ -325,24 +408,20 @@ export default function HomePage() {
                     </div>
                   )}
                   
-                  {/* INTERACTION BAR (X Style) */}
+                  {/* INTERACTION BAR */}
                   <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
-                    
                     <button onClick={() => openReplyModal(post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group">
                       <div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div>
                       <span>{replyCount > 0 ? replyCount : ""}</span>
                     </button>
-                    
                     <button onClick={() => handleRepost(post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}>
                       <div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div>
                       <span>{repostCount > 0 ? repostCount : ""}</span>
                     </button>
-                    
                     <button onClick={() => handleLike(post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}>
                       <div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div>
                       <span>{likeCount > 0 ? likeCount : ""}</span>
                     </button>
-
                     <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group">
                       <div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><BarChart2 size={18}/></div>
                       <span>{viewCount > 0 ? viewCount : ""}</span>
@@ -367,8 +446,20 @@ export default function HomePage() {
         </aside>
       </div>
 
-      {/* MODALS (Notifications & Replies from previous step) ... (Keep exactly as they are)*/}
-      
+      {/* DELETE CONFIRMATION MODAL */}
+      {postToDelete && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
+          <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-sm shadow-2xl p-6 text-center">
+            <h2 className="text-xl font-bold text-white mb-2">Delete post?</h2>
+            <p className="text-gray-400 text-sm mb-6">This can’t be undone and it will be removed from your profile, the timeline of any accounts that follow you, and from KOKO search results.</p>
+            <div className="flex flex-col gap-3">
+              <button onClick={confirmDeletePost} className="w-full bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition">Delete</button>
+              <button onClick={() => setPostToDelete(null)} className="w-full border border-gray-600 text-white font-bold py-3 rounded-full hover:bg-gray-800 transition">Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* NOTIFICATIONS MODAL */}
       {showNotifications && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
