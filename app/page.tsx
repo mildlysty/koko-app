@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, ListTodo, LogOut, X, Heart } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -9,9 +9,15 @@ import Link from "next/link";
 export default function HomePage() {
   const [posts, setPosts] = useState<any[]>([]);
   const [newPost, setNewPost] = useState("");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [isPosting, setIsPosting] = useState(false);
+  
   const [loading, setLoading] = useState(true);
   const [userProfile, setUserProfile] = useState<any>(null);
+  const [userId, setUserId] = useState<string | null>(null);
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     checkUser();
@@ -21,31 +27,88 @@ export default function HomePage() {
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) {
-      router.push("/login"); // Kick them to login if not authenticated
+      router.push("/login");
       return;
     }
-    
-    // Fetch their profile data
+    setUserId(session.user.id);
     const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
     if (data) setUserProfile(data);
   };
 
   const fetchPosts = async () => {
-    const { data } = await supabase.from("posts").select("*").order("created_at", { ascending: false });
-    if (data) setPosts(data);
+    // Fetch posts and include the likes
+    const { data: postsData } = await supabase
+      .from("posts")
+      .select(`*, likes (user_id)`)
+      .order("created_at", { ascending: false });
+    
+    if (postsData) setPosts(postsData);
     setLoading(false);
   };
 
-  const handlePost = async () => {
-    if (!newPost.trim() || !userProfile) return;
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setImageFile(file);
+      setImagePreview(URL.createObjectURL(file));
+    }
+  };
 
-    const { error } = await supabase
-      .from("posts")
-      .insert([{ content: newPost, user_name: userProfile.username }]);
+  const handlePost = async () => {
+    if ((!newPost.trim() && !imageFile) || !userProfile || newPost.length > 280) return;
+    setIsPosting(true);
+
+    let uploadedImageUrl = null;
+
+    if (imageFile) {
+      const fileExt = imageFile.name.split('.').pop();
+      const fileName = `${Math.random()}.${fileExt}`;
+      const { error: uploadError } = await supabase.storage.from('media').upload(`posts/${fileName}`, imageFile);
+      
+      if (!uploadError) {
+        const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`);
+        uploadedImageUrl = data.publicUrl;
+      }
+    }
+
+    const { error } = await supabase.from("posts").insert([{ 
+      content: newPost, 
+      user_name: userProfile.username,
+      image_url: uploadedImageUrl 
+    }]);
 
     if (!error) {
       setNewPost("");
+      setImageFile(null);
+      setImagePreview(null);
       fetchPosts();
+    }
+    setIsPosting(false);
+  };
+
+  // LIKE FUNCTIONALITY
+  const handleLike = async (postId: number, isLikedByMe: boolean) => {
+    if (!userId) return;
+
+    // Optimistic UI update (feels instant)
+    setPosts((prevPosts) =>
+      prevPosts.map((post) => {
+        if (post.id === postId) {
+          if (isLikedByMe) {
+            return { ...post, likes: post.likes.filter((l: any) => l.user_id !== userId) };
+          } else {
+            return { ...post, likes: [...post.likes, { user_id: userId }] };
+          }
+        }
+        return post;
+      })
+    );
+
+    // Update Database
+    if (isLikedByMe) {
+      await supabase.from("likes").delete().match({ post_id: postId, user_id: userId });
+    } else {
+      await supabase.from("likes").insert([{ post_id: postId, user_id: userId }]);
     }
   };
 
@@ -74,7 +137,6 @@ export default function HomePage() {
             <img src="/logo.png" alt="KOKO Logo" className="w-10 h-10 rounded-xl object-cover shadow-[0_0_15px_rgba(34,197,94,0.4)]" />
             <h1 className="text-2xl font-black tracking-widest">KOKO</h1>
           </div>
-
           <nav className="space-y-1 text-lg font-medium">
             <div className="p-3 bg-gray-800/50 text-green-500 rounded-xl cursor-pointer flex items-center gap-4">
               <HomeIcon size={24} /> <span>Home</span>
@@ -82,21 +144,11 @@ export default function HomePage() {
             <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
               <Search size={24} /> <span>Explore</span>
             </div>
-            <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
-              <Bell size={24} /> <span>Notifications</span>
-            </div>
-            <div className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
-              <Mail size={24} /> <span>Messages</span>
-            </div>
-            
-            {/* PROFILE LINK */}
             <Link href="/profile" className="p-3 hover:bg-gray-800/50 rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 transition">
               <User size={24} /> <span>Profile</span>
             </Link>
           </nav>
         </div>
-
-        {/* Real User Profile Bottom */}
         <div className="flex items-center justify-between p-3 hover:bg-gray-800/50 rounded-full cursor-pointer transition">
           <div className="flex items-center gap-3">
             <img src={userProfile?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
@@ -118,7 +170,7 @@ export default function HomePage() {
           <img src="/logo.png" alt="KOKO" className="md:hidden w-8 h-8 rounded-lg object-cover" />
         </header>
 
-        {/* Post Input Box */}
+        {/* Post Composer */}
         <div className="p-4 border-b border-gray-800 flex gap-3">
           <img src={userProfile?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700 flex-shrink-0" />
           <div className="w-full flex flex-col">
@@ -128,19 +180,40 @@ export default function HomePage() {
               placeholder="What's happening?!" 
               className="bg-transparent w-full outline-none text-xl placeholder-gray-600 py-2 resize-none"
               rows={2}
+              maxLength={280}
             />
+
+            {imagePreview && (
+              <div className="relative mt-2 rounded-2xl overflow-hidden border border-gray-700">
+                <img src={imagePreview} alt="Preview" className="w-full max-h-80 object-cover" />
+                <button 
+                  onClick={() => { setImageFile(null); setImagePreview(null); }}
+                  className="absolute top-2 right-2 bg-black/70 p-1.5 rounded-full text-white hover:bg-black transition"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            )}
+
             <div className="flex justify-between items-center mt-2 border-t border-gray-800 pt-3">
               <div className="flex gap-4 text-green-500">
-                <button className="hover:bg-green-500/10 p-2 rounded-full transition"><ImageIcon size={20} /></button>
+                <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleImageChange} />
+                <button onClick={() => fileInputRef.current?.click()} className="hover:bg-green-500/10 p-2 rounded-full transition"><ImageIcon size={20} /></button>
                 <button className="hover:bg-green-500/10 p-2 rounded-full transition"><Smile size={20} /></button>
               </div>
-              <button 
-                onClick={handlePost}
-                disabled={!newPost.trim()}
-                className="bg-green-500 text-black font-bold px-5 py-1.5 rounded-full hover:bg-green-400 transition disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Post
-              </button>
+              
+              <div className="flex items-center gap-4">
+                <span className={`text-sm ${newPost.length > 260 ? "text-red-500" : "text-gray-500"}`}>
+                  {newPost.length} / 280
+                </span>
+                <button 
+                  onClick={handlePost}
+                  disabled={(!newPost.trim() && !imageFile) || newPost.length > 280 || isPosting}
+                  className="bg-green-500 text-black font-bold px-5 py-1.5 rounded-full hover:bg-green-400 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isPosting ? "Posting..." : "Post"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -151,49 +224,55 @@ export default function HomePage() {
         ) : posts.length === 0 ? (
           <div className="p-8 text-center text-gray-500">No posts yet. Be the first to post!</div>
         ) : (
-          posts.map((post) => (
-            <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer">
-              <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
-                <img src={post.user_name === userProfile?.username ? (userProfile?.avatar_url || "/logo.png") : "/logo.png"} alt="User" className="w-full h-full object-cover" />
-              </div>
-              <div className="w-full">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold hover:underline">{post.user_name}</span>
-                  <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {formatTime(post.created_at)}</span>
+          posts.map((post) => {
+            // Check if this specific post is liked by me
+            const isLikedByMe = post.likes?.some((like: any) => like.user_id === userId);
+            const likeCount = post.likes?.length || 0;
+
+            return (
+              <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer">
+                <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
+                  <img src={post.user_name === userProfile?.username ? (userProfile?.avatar_url || "/logo.png") : "/logo.png"} alt="User" className="w-full h-full object-cover" />
                 </div>
-                <p className="mt-1 text-[15px] leading-relaxed">{post.content}</p>
-                
-                <div className="flex justify-between mt-3 text-gray-500 max-w-md">
-                  <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm"><Mail size={16}/> 0</button>
-                  <button className="hover:text-green-400 transition flex items-center gap-1 text-sm"><ListTodo size={16}/> 0</button>
-                  <button className="hover:text-pink-500 transition flex items-center gap-1 text-sm"><Smile size={16}/> 0</button>
+                <div className="w-full">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold hover:underline">{post.user_name}</span>
+                    <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {formatTime(post.created_at)}</span>
+                  </div>
+                  
+                  {post.content && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap">{post.content}</p>}
+                  
+                  {post.image_url && (
+                    <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800">
+                      <img src={post.image_url} alt="Post" className="w-full object-cover" />
+                    </div>
+                  )}
+                  
+                  {/* Interaction Buttons */}
+                  <div className="flex justify-between mt-3 text-gray-500 max-w-md">
+                    <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm"><Mail size={16}/> 0</button>
+                    <button className="hover:text-green-400 transition flex items-center gap-1 text-sm"><ListTodo size={16}/> 0</button>
+                    
+                    {/* LIKE BUTTON */}
+                    <button 
+                      onClick={() => handleLike(post.id, isLikedByMe)}
+                      className={`transition flex items-center gap-1 text-sm ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}
+                    >
+                      <Heart size={16} fill={isLikedByMe ? "currentColor" : "none"} /> 
+                      {likeCount > 0 ? likeCount : ""}
+                    </button>
+
+                  </div>
                 </div>
               </div>
-            </div>
-          ))
+            )
+          })
         )}
       </main>
-
-      {/* 3. RIGHT SIDEBAR */}
-      <aside className="hidden lg:block w-80 p-4">
-        <div className="bg-gray-900/50 border border-gray-800 rounded-2xl p-4 sticky top-4">
-          <h3 className="font-bold text-xl mb-4">Trends for you</h3>
-          <div className="space-y-4 cursor-pointer">
-            <div className="hover:bg-gray-800/50 p-2 -m-2 rounded-lg transition">
-              <p className="text-gray-500 text-xs">Trending in Tech</p>
-              <p className="font-bold mt-0.5">#KOKO</p>
-              <p className="text-gray-500 text-xs mt-0.5">15.4K posts</p>
-            </div>
-          </div>
-        </div>
-      </aside>
 
       {/* 4. MOBILE BOTTOM NAVIGATION */}
       <nav className="md:hidden fixed bottom-0 w-full bg-[#0F172A]/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <HomeIcon size={26} className="text-green-500" />
-        <Search size={26} className="hover:text-white transition" />
-        <Bell size={26} className="hover:text-white transition" />
-        <Mail size={26} className="hover:text-white transition" />
         <Link href="/profile">
           <User size={26} className="hover:text-white transition" />
         </Link>
