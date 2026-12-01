@@ -9,7 +9,6 @@ export default function HomePage() {
   const [newPost, setNewPost] = useState("");
   const [loading, setLoading] = useState(true);
 
-  // Fetch posts when the app loads
   useEffect(() => {
     fetchPosts();
   }, []);
@@ -24,7 +23,6 @@ export default function HomePage() {
     setLoading(false);
   };
 
-  // Create a new post
   const handlePost = async () => {
     if (!newPost.trim()) return;
 
@@ -33,9 +31,21 @@ export default function HomePage() {
       .insert([{ content: newPost, user_name: "Admin" }]);
 
     if (!error) {
-      setNewPost(""); // Clear input
-      fetchPosts(); // Refresh feed
+      setNewPost("");
+      fetchPosts();
     }
+  };
+
+  // Helper function to format the time (like X does)
+  const formatTime = (dateString: string) => {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+
+    if (diffInSeconds < 60) return "Just now";
+    if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m`;
+    if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h`;
+    return `${Math.floor(diffInSeconds / 86400)}d`;
   };
 
   return (
@@ -45,9 +55,8 @@ export default function HomePage() {
       <aside className="hidden md:flex flex-col w-64 lg:w-72 p-4 border-r border-gray-800 sticky top-0 h-screen justify-between">
         <div>
           <div className="flex items-center gap-3 mb-8 px-2 cursor-pointer">
-            <div className="w-10 h-10 bg-green-500 rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(34,197,94,0.4)]">
-               <span className="text-black font-black text-xl">K</span>
-            </div>
+            {/* YOUR NEW BIRD LOGO */}
+            <img src="/logo.png" alt="KOKO Logo" className="w-10 h-10 rounded-xl object-cover shadow-[0_0_15px_rgba(34,197,94,0.4)]" />
             <h1 className="text-2xl font-black tracking-widest">KOKO</h1>
           </div>
 
@@ -75,7 +84,7 @@ export default function HomePage() {
         </div>
 
         <div className="flex items-center gap-3 p-3 hover:bg-gray-800/50 rounded-full cursor-pointer transition">
-          <div className="w-10 h-10 bg-gray-700 rounded-full"></div>
+          <img src="/logo.png" alt="User" className="w-10 h-10 rounded-full object-cover" />
           <div>
             <p className="font-bold text-sm">Admin</p>
             <p className="text-gray-500 text-sm">@admin</p>
@@ -87,12 +96,13 @@ export default function HomePage() {
       <main className="flex-1 border-r border-gray-800 pb-20 md:pb-0 min-h-screen">
         <header className="sticky top-0 bg-[#0F172A]/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex justify-between items-center">
           <h2 className="text-xl font-bold">Home</h2>
-          <div className="md:hidden w-8 h-8 bg-green-500 rounded-lg flex items-center justify-center text-black font-black">K</div>
+          {/* Mobile Logo */}
+          <img src="/logo.png" alt="KOKO" className="md:hidden w-8 h-8 rounded-lg object-cover" />
         </header>
 
         {/* Post Input Box */}
         <div className="p-4 border-b border-gray-800 flex gap-3">
-          <div className="w-10 h-10 bg-gray-700 rounded-full flex-shrink-0"></div>
+          <img src="/logo.png" alt="User" className="w-10 h-10 rounded-full object-cover" />
           <div className="w-full flex flex-col">
             <textarea 
               value={newPost}
@@ -125,14 +135,16 @@ export default function HomePage() {
         ) : (
           posts.map((post) => (
             <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer">
-              <div className="w-10 h-10 bg-gray-700 rounded-full flex-shrink-0"></div>
+              {/* Post User Avatar */}
+              <img src="/logo.png" alt="User" className="w-10 h-10 rounded-full object-cover flex-shrink-0" />
               <div className="w-full">
                 <div className="flex items-center gap-2">
                   <span className="font-bold hover:underline">{post.user_name}</span>
-                  <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · just now</span>
+                  <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {formatTime(post.created_at)}</span>
                 </div>
                 <p className="mt-1 text-[15px] leading-relaxed">{post.content}</p>
                 
+                {/* Interaction Buttons */}
                 <div className="flex justify-between mt-3 text-gray-500 max-w-md">
                   <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm"><Mail size={16}/> 0</button>
                   <button className="hover:text-green-400 transition flex items-center gap-1 text-sm"><ListTodo size={16}/> 0</button>
