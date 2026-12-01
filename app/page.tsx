@@ -42,6 +42,7 @@ export default function HomePage() {
     checkUser();
     fetchPosts();
 
+    // 🔥 REAL-TIME LIVE FEED: Posts, Likes, Replies, Reposts, Notifications
     const channel = supabase
       .channel('schema-db-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
@@ -116,7 +117,7 @@ export default function HomePage() {
   };
 
   const handlePost = async () => {
-    if ((!newPost.trim() && !imageFile) || !userProfile || !userId) return;
+    if ((!newPost.trim() && !imageFile) || !userProfile || !userId || newPost.length > 280) return;
     setIsPosting(true);
 
     let uploadedImageUrl = null;
@@ -137,6 +138,8 @@ export default function HomePage() {
     if (!error) {
       setNewPost(""); setImageFile(null); setImagePreview(null);
       toast.success("Post published!"); fetchPosts();
+    } else {
+      toast.error("Error: " + error.message);
     }
     setIsPosting(false);
   };
@@ -163,6 +166,7 @@ export default function HomePage() {
 
   const handleLike = async (post: any, isLikedByMe: boolean) => {
     if (!userId) return;
+
     setPosts((prevPosts) => prevPosts.map((p) => {
       if (p.id === post.id) {
         if (isLikedByMe) return { ...p, likes: p.likes.filter((l: any) => l.user_id !== userId) };
@@ -186,6 +190,7 @@ export default function HomePage() {
 
   const handleRepost = async (post: any, isRepostedByMe: boolean) => {
     if (!userId) return;
+
     setPosts((prevPosts) => prevPosts.map((p) => {
       if (p.id === post.id) {
         if (isRepostedByMe) return { ...p, reposts: p.reposts.filter((r: any) => r.user_id !== userId) };
@@ -272,13 +277,15 @@ export default function HomePage() {
               <img src="/logo.png" alt="KOKO Logo" className="w-10 h-10 rounded-xl object-cover" />
               <h1 className="text-2xl font-black tracking-widest hidden lg:block">KOKO</h1>
             </div>
+            
             <nav className="space-y-2 text-lg font-medium">
               <Link href="/" className="p-3 bg-gray-900 text-green-500 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 w-fit lg:w-full transition">
                 <HomeIcon size={26} /> <span className="hidden lg:block">Home</span>
               </Link>
-              <div className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
+              
+              <Link href="/explore" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <Search size={26} /> <span className="hidden lg:block">Explore</span>
-              </div>
+              </Link>
               
               <button onClick={() => { setShowNotifications(true); markNotificationsAsRead(); }} className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative">
@@ -292,6 +299,10 @@ export default function HomePage() {
                 <span className="hidden lg:block">Notifications</span>
               </button>
 
+              <Link href="/messages" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
+                <Mail size={26} /> <span className="hidden lg:block">Messages</span>
+              </Link>
+
               {userProfile && (
                 <Link href={`/profile/${userProfile.username}`} className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                   <User size={26} /> <span className="hidden lg:block">Profile</span>
@@ -299,6 +310,7 @@ export default function HomePage() {
               )}
             </nav>
           </div>
+          
           <div className="flex items-center justify-between p-3 hover:bg-gray-900 rounded-full cursor-pointer transition mb-4">
             <div className="flex items-center gap-3">
               <img src={userProfile?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
@@ -349,7 +361,7 @@ export default function HomePage() {
           {loading ? (
             <div className="p-8 text-center text-gray-500">Loading posts...</div>
           ) : posts
-              .filter(post => !mutedUsers.includes(post.user_id) && !blockedUsers.includes(post.user_id)) // FILTER MUTED/BLOCKED
+              .filter(post => !mutedUsers.includes(post.user_id) && !blockedUsers.includes(post.user_id))
               .map((post) => {
             const isLikedByMe = post.likes?.some((like: any) => like.user_id === userId);
             const likeCount = post.likes?.length || 0;
@@ -544,10 +556,12 @@ export default function HomePage() {
       {/* MOBILE BOTTOM NAVIGATION */}
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
+        <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
         <button onClick={() => { setShowNotifications(true); markNotificationsAsRead(); }} className="relative">
           <Bell size={26} />
           {unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-4 h-4 flex items-center justify-center rounded-full">{unreadCount}</span>}
         </button>
+        <Link href="/messages"><Mail size={26} className="hover:text-white transition" /></Link>
         {userProfile && <Link href={`/profile/${userProfile.username}`}><User size={26} className="hover:text-white transition" /></Link>}
       </nav>
     </>
