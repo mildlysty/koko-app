@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react"; // Added Suspense
 import { supabase } from "../../supabase";
 import { useRouter, useParams } from "next/navigation";
 import { ArrowLeft, CalendarDays } from "lucide-react";
 import Link from "next/link";
 
-export default function DynamicProfilePage() {
+// 1. Move your logic into this inner component
+function ProfileContent() {
   const params = useParams();
   const username = params.username as string;
   
@@ -115,5 +116,14 @@ export default function DynamicProfilePage() {
         {posts.length === 0 && <div className="p-8 text-center text-gray-500">No posts yet.</div>}
       </div>
     </div>
+  );
+}
+
+// 2. The default export wraps the content in Suspense
+export default function DynamicProfilePage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-white min-h-screen bg-[#0F172A]">Loading profile...</div>}>
+      <ProfileContent />
+    </Suspense>
   );
 }
