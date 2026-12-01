@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "../supabase";
 import { useRouter } from "next/navigation";
 import { Mail, Lock, User, ArrowRight, Sparkles } from "lucide-react";
-import { Toaster, toast } from "sonner"; // Import Sonner
+import { Toaster, toast } from "sonner";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -47,6 +47,22 @@ export default function LoginPage() {
     }
 
     if (isSignUp) {
+      const cleanUsername = username.toLowerCase().trim();
+
+      // 1. Check if username already exists in the database
+      const { data: existingUser } = await supabase
+        .from("profiles")
+        .select("username")
+        .eq("username", cleanUsername)
+        .single();
+
+      if (existingUser) {
+        setErrorMsg("This username is already taken. Please choose another one.");
+        toast.error("This username is already taken.");
+        return;
+      }
+
+      // 2. Sign up the user
       const { data, error } = await supabase.auth.signUp({ email, password });
       if (error) {
         setErrorMsg(error.message);
@@ -54,24 +70,27 @@ export default function LoginPage() {
         return;
       }
 
+      // 3. Create their profile
       if (data.user) {
         const { error: profileError } = await supabase.from("profiles").insert([
-          { id: data.user.id, username: username.toLowerCase(), full_name: username }
+          { id: data.user.id, username: cleanUsername, full_name: username }
         ]);
-        if (profileError) console.error("Profile creation error:", profileError.message);
+        
+        if (profileError) {
+          console.error("Profile creation error:", profileError.message);
+          toast.error("Error saving profile: " + profileError.message);
+          return;
+        }
       }
       
-      toast.success("Account created! Please check your email to confirm, then log in.");
+      toast.success("Account created! You can now log in.");
       setIsSignUp(false);
+      setPassword(""); // Clear password field
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
         setErrorMsg(error.message);
-        if (error.message.includes("Email not confirmed")) {
-          toast.error("Please confirm your email address before logging in.");
-        } else {
-          toast.error(error.message);
-        }
+        toast.error(error.message);
         return;
       }
       toast.success("Welcome back to KOKO!");
@@ -81,7 +100,7 @@ export default function LoginPage() {
 
   return (
     <>
-      <Toaster position="top-center" richColors /> {/* Add the Toaster component */}
+      <Toaster position="top-center" richColors />
       
       <div className="flex flex-col items-center justify-center min-h-screen w-full relative overflow-hidden bg-[#FDFBF7]">
         
@@ -199,7 +218,7 @@ export default function LoginPage() {
 
           <div className="mt-8 text-center space-y-4">
             {!isForgotPassword && (
-              <p className="text-gray-700 text-sm cursor-pointer hover:text-green-700 font-medium transition-colors" onClick={() => setIsSignUp(!isSignUp)}>
+              <p className="text-gray-700 text-sm cursor-pointer hover:text-green-700 font-medium transition-colors" onClick={() => { setIsSignUp(!isSignUp); setErrorMsg(""); }}>
                 {isSignUp ? "Already have an account? Log in" : "Don't have an account? Sign up"}
               </p>
             )}
