@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react"; // Added useEffect
 import { supabase } from "../supabase";
 import { useRouter } from "next/navigation";
 import { Mail, Lock, User, ArrowRight, Sparkles } from "lucide-react";
@@ -12,7 +12,20 @@ export default function LoginPage() {
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [message, setMessage] = useState("");
+  const [petals, setPetals] = useState<any[]>([]); // New state for petals
   const router = useRouter();
+
+  // Generate petals only on the client side to prevent hydration errors
+  useEffect(() => {
+    const newPetals = Array.from({ length: 15 }).map(() => ({
+      left: Math.random() * 100,
+      size: Math.random() * 10 + 10,
+      duration: Math.random() * 5 + 5,
+      delay: Math.random() * 5,
+      opacity: Math.random() * 0.5 + 0.3,
+    }));
+    setPetals(newPetals);
+  }, []);
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,7 +62,6 @@ export default function LoginPage() {
   return (
     <div className="flex flex-col items-center justify-center min-h-screen w-full relative overflow-hidden bg-[#FDFBF7]">
       
-      {/* Custom CSS for the falling petals and slow background zoom */}
       <style dangerouslySetInnerHTML={{__html: `
         @keyframes fall {
           0% { transform: translateY(-10vh) translateX(0) rotate(0deg); opacity: 0; }
@@ -82,18 +94,18 @@ export default function LoginPage() {
       {/* Soft warm overlay to make text readable */}
       <div className="absolute inset-0 bg-gradient-to-b from-[#FDFBF7]/60 via-transparent to-[#FDFBF7]/90 z-0"></div>
 
-      {/* Falling Cherry Blossom Petals */}
-      {[...Array(15)].map((_, i) => (
+      {/* Falling Cherry Blossom Petals (Now safely rendering from useEffect) */}
+      {petals.map((petal, i) => (
         <div 
           key={i} 
           className="petal z-10"
           style={{
-            left: `${Math.random() * 100}%`,
-            width: `${Math.random() * 10 + 10}px`,
-            height: `${Math.random() * 10 + 10}px`,
-            animationDuration: `${Math.random() * 5 + 5}s`,
-            animationDelay: `${Math.random() * 5}s`,
-            opacity: Math.random() * 0.5 + 0.3
+            left: `${petal.left}%`,
+            width: `${petal.size}px`,
+            height: `${petal.size}px`,
+            animationDuration: `${petal.duration}s`,
+            animationDelay: `${petal.delay}s`,
+            opacity: petal.opacity
           }}
         ></div>
       ))}
