@@ -190,9 +190,9 @@ function MessagesContent() {
       content: content 
     }]);
 
-    if (error) {
+       if (error) {
       console.error("Supabase Insert Error:", error);
-      alert(`Failed to send: ${error.message}`);
+      toast.error(`Failed to send: ${error.message}`); // Make sure to import { toast } from "sonner" at the top!
     }
   };
 
