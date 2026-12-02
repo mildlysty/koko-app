@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
+import EmojiButton from "./components/EmojiPicker"; // Import Emoji Picker
 
 const formatNumber = (num: number) => {
   if (!num) return "";
@@ -33,33 +34,18 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
   return <div ref={ref} className="absolute inset-0 pointer-events-none -z-10" />;
 };
 
-const LinkPreview = ({ url }: { url: string }) => {
-  const [data, setData] = useState<any>(null);
-  useEffect(() => {
-    fetch(`https://api.microlink.io/?url=${encodeURIComponent(url)}`)
-      .then(res => res.json())
-      .then(res => { if (res.status === 'success') setData(res.data); })
-      .catch(console.error);
-  }, [url]);
-  if (!data) return null;
-  return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="mt-3 block border border-gray-800 rounded-2xl overflow-hidden hover:bg-gray-900/50 transition">
-      {data.image && <img src={data.image.url} alt="preview" className="w-full h-48 object-cover" />}
-      <div className="p-3">
-        <p className="text-gray-500 text-sm truncate">{data.publisher || new URL(url).hostname}</p>
-        <p className="font-bold text-white line-clamp-1">{data.title}</p>
-        {data.description && <p className="text-gray-400 text-sm line-clamp-2 mt-1">{data.description}</p>}
-      </div>
-    </a>
-  );
-};
-
 export default function HomePage() {
   const [posts, setPosts] = useState<any[]>([]);
   const [newPost, setNewPost] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isPosting, setIsPosting] = useState(false);
+  
+  // PAGINATION STATE
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const observerTarget = useRef(null);
   
   const [loading, setLoading] = useState(true);
   const [userProfile, setUserProfile] = useState<any>(null);
@@ -86,26 +72,29 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const POSTS_PER_PAGE = 10;
+
   useEffect(() => {
     checkUser(); 
-    fetchPosts();
-    fetchGlobalTrends(); // Fetch trends immediately on load
+    fetchGlobalTrends();
   }, []); 
 
+  // INITIAL FETCH AND REAL-TIME
   useEffect(() => {
     if (!userId) return; 
+    
+    // Only fetch posts once we have the user (so we know who to filter out)
+    fetchPosts(true); 
 
     const channel = supabase.channel(`user-realtime-${userId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        if (payload.eventType === 'INSERT') setPosts(prev => [payload.new, ...prev]);
-        if (payload.eventType === 'UPDATE') setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
+        // Only add to top if we are on page 0 (prevent jumpiness when loading older posts)
+        if (page === 0) setPosts(prev => [payload.new, ...prev]);
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
-        fetchNotifications();
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(true); if (replyingTo) fetchReplies(replyingTo.id); })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => fetchNotifications())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
         if (payload.new.receiver_id === userId) setUnreadMessages(prev => prev + 1);
       })
@@ -115,7 +104,21 @@ export default function HomePage() {
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
-  }, [userId, replyingTo]); 
+  }, [userId, page]); 
+
+  // INFINITE SCROLL OBSERVER
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries[0].isIntersecting && hasMore && !loadingMore) {
+          fetchPosts(false);
+        }
+      },
+      { threshold: 1 }
+    );
+    if (observerTarget.current) observer.observe(observerTarget.current);
+    return () => observer.disconnect();
+  }, [hasMore, loadingMore]);
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -144,23 +147,51 @@ export default function HomePage() {
     if (bks) setBookmarkedPosts(bks.map(b => b.post_id));
   };
 
-  const fetchPosts = async () => {
-    const { data } = await supabase.from("posts").select(`*, likes (user_id), replies (id), reposts (user_id)`).order("created_at", { ascending: false });
+  const fetchPosts = async (reset = false) => {
+    if (reset) {
+      setPage(0);
+      setHasMore(true);
+    } else {
+      setLoadingMore(true);
+    }
+
+    const currentPage = reset ? 0 : page;
+    const from = currentPage * POSTS_PER_PAGE;
+    const to = from + POSTS_PER_PAGE - 1;
+
+    const { data, error } = await supabase
+      .from("posts")
+      .select(`*, likes (user_id), replies (id), reposts (user_id)`)
+      .order("created_at", { ascending: false })
+      .range(from, to);
+
     if (data) {
-      setPosts(data);
-      fetchSuggestedUsers();
+      if (reset) {
+        setPosts(data);
+      } else {
+        // Filter out duplicates just in case
+        setPosts(prev => {
+          const existingIds = new Set(prev.map(p => p.id));
+          const newPosts = data.filter(p => !existingIds.has(p.id));
+          return [...prev, ...newPosts];
+        });
+        setPage(prev => prev + 1);
+      }
+      
+      if (data.length < POSTS_PER_PAGE) setHasMore(false);
+      
+      if (reset) {
+        fetchSuggestedUsers();
+      }
     }
     setLoading(false);
+    setLoadingMore(false);
   };
 
   const fetchGlobalTrends = async () => {
     const { data, error } = await supabase.rpc('get_trending_hashtags');
-    
     if (data && !error) {
-      const formattedTrends = data.map((t: any) => ({
-        tag: t.hashtag,
-        count: t.post_count
-      }));
+      const formattedTrends = data.map((t: any) => ({ tag: t.hashtag, count: t.post_count }));
       setTrends(formattedTrends);
     }
   };
@@ -173,37 +204,20 @@ export default function HomePage() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
 
-    // 1. Get the IDs of people the current user is already following
-    const { data: followingData } = await supabase
-      .from('follows')
-      .select('following_id')
-      .eq('follower_id', session.user.id);
-
+    const { data: followingData } = await supabase.from('follows').select('following_id').eq('follower_id', session.user.id);
     const followingIds = followingData?.map(f => f.following_id) || [];
     followingIds.push(session.user.id);
 
-    // 2. Fetch profiles that are NOT in that list
-    const { data } = await supabase
-      .from('profiles')
-      .select('*')
-      .not('id', 'in', `(${followingIds.join(',')})`)
-      .limit(3);
-      
+    const { data } = await supabase.from('profiles').select('*').not('id', 'in', `(${followingIds.join(',')})`).limit(3);
     if (data) setSuggestedUsers(data);
   };
 
   const handleQuickFollow = async (targetUserId: string, username: string) => {
     if (!userId) return;
-    
-    const { error } = await supabase
-      .from('follows')
-      .insert([{ follower_id: userId, following_id: targetUserId }]);
-      
+    const { error } = await supabase.from('follows').insert([{ follower_id: userId, following_id: targetUserId }]);
     if (!error) {
       toast.success(`Followed @${username}`);
       setSuggestedUsers(prev => prev.filter(u => u.id !== targetUserId));
-    } else {
-      toast.error("Failed to follow.");
     }
   };
 
@@ -215,14 +229,7 @@ export default function HomePage() {
   const fetchNotifications = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    
-    const { data, error } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("user_id", session.user.id)
-      .order("created_at", { ascending: false });
-
-    if (error) console.error("Error fetching notifications:", error);
+    const { data } = await supabase.from("notifications").select("*").eq("user_id", session.user.id).order("created_at", { ascending: false });
     if (data) setNotifications(data);
   };
 
@@ -242,7 +249,7 @@ export default function HomePage() {
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
     const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
-    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
+    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(true); }
     setIsPosting(false);
   };
 
@@ -250,7 +257,7 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
     await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
-    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts();
+    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts(true);
     setIsReplying(false);
   };
 
@@ -292,7 +299,7 @@ export default function HomePage() {
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
     await supabase.from("posts").delete().eq("id", postToDelete);
-    toast.success("Post deleted."); fetchPosts(); setPostToDelete(null);
+    toast.success("Post deleted."); fetchPosts(true); setPostToDelete(null);
   };
 
   const handleMute = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
@@ -308,12 +315,6 @@ export default function HomePage() {
     if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m`;
     if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h`;
     return `${Math.floor(diffInSeconds / 86400)}d`;
-  };
-
-  const extractUrl = (text: string) => {
-    const urlRegex = /(https?:\/\/[^\s]+)/g;
-    const match = text.match(urlRegex);
-    return match ? match[0] : null;
   };
 
   return (
@@ -388,7 +389,8 @@ export default function HomePage() {
                 <div className="flex gap-2 text-green-500">
                   <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleImageChange} />
                   <button onClick={() => fileInputRef.current?.click()} className="hover:bg-green-500/10 p-2 rounded-full transition"><ImageIcon size={20} /></button>
-                  <button className="hover:bg-green-500/10 p-2 rounded-full transition"><Smile size={20} /></button>
+                  {/* EMOJI PICKER IN HOME POST */}
+                  <EmojiButton onSelect={(emoji) => setNewPost(prev => prev + emoji)} />
                 </div>
                 <div className="flex items-center gap-4">
                   <span className={`text-sm ${newPost.length > 260 ? "text-red-500" : "text-gray-500"}`}>{newPost.length} / 280</span>
@@ -401,13 +403,12 @@ export default function HomePage() {
           {/* Feed Posts */}
           {loading ? (
             <div>
-              {[1, 2, 3, 4].map((i) => (
+              {[1, 2, 3].map((i) => (
                 <div key={i} className="p-4 border-b border-gray-800 flex gap-3">
                   <div className="w-10 h-10 rounded-full skeleton-pulse flex-shrink-0"></div>
                   <div className="w-full space-y-3">
                     <div className="h-4 w-1/3 rounded skeleton-pulse"></div>
                     <div className="h-4 w-3/4 rounded skeleton-pulse"></div>
-                    <div className="h-4 w-1/2 rounded skeleton-pulse"></div>
                   </div>
                 </div>
               ))}
@@ -416,7 +417,6 @@ export default function HomePage() {
             const isLikedByMe = post.likes?.some((like: any) => like.user_id === userId);
             const isRepostedByMe = post.reposts?.some((r: any) => r.user_id === userId);
             const isBookmarked = bookmarkedPosts.includes(post.id);
-            const url = extractUrl(post.content);
 
             return (
               <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative cursor-pointer block">
@@ -449,7 +449,6 @@ export default function HomePage() {
                   </div>
 
                   {post.content && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap text-white">{post.content}</p>}
-                  {url && !post.image_url && <div onClick={e => e.stopPropagation()}><LinkPreview url={url} /></div>}
                   {post.image_url && (
                     <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800 cursor-pointer" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLightboxImage(post.image_url); }}>
                       <img src={post.image_url} alt="Post" className="w-full object-cover hover:opacity-95 transition" />
@@ -457,20 +456,26 @@ export default function HomePage() {
                   )}
                   
                   <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
-                    <button onClick={(e) => openReplyModal(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.length || ""}</span></button>
-                    <button onClick={(e) => handleRepost(e, post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div><span>{post.reposts?.length || ""}</span></button>
-                    <button onClick={(e) => handleLike(e, post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div><span>{formatNumber(post.likes?.length || 0)}</span></button>
-                    <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><BarChart2 size={18}/></div><span>{formatNumber(post.views || 0)}</span></button>
-                    
-                    <div className="flex gap-2">
-                      <button onClick={(e) => handleBookmark(e, post.id, isBookmarked)} className={`transition flex items-center gap-1 text-sm group ${isBookmarked ? "text-green-500" : "hover:text-green-500"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Bookmark size={18} fill={isBookmarked ? "currentColor" : "none"}/></div></button>
-                      <button onClick={(e) => handleShare(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Share size={18}/></div></button>
-                    </div>
+                    <div className="flex items-center gap-1 text-sm"><Mail size={18}/> <span>{post.replies?.length || 0}</span></div>
+                    <button onClick={(e) => handleRepost(e, post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><Repeat size={18}/> <span>{post.reposts?.length || 0}</span></button>
+                    <button onClick={(e) => handleLike(e, post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /> <span>{formatNumber(post.likes?.length || 0)}</span></button>
+                    <div className="flex items-center gap-1 text-sm"><BarChart2 size={18}/> <span>{formatNumber(post.views || 0)}</span></div>
+                    <button onClick={(e) => handleBookmark(e, post.id, isBookmarked)} className={`transition flex items-center gap-1 text-sm group ${isBookmarked ? "text-green-500" : "hover:text-green-500"}`}><Bookmark size={18} fill={isBookmarked ? "currentColor" : "none"}/></button>
                   </div>
                 </div>
               </Link>
             )
           })}
+          
+          {/* INFINITE SCROLL LOADER */}
+          {hasMore && (
+            <div ref={observerTarget} className="p-8 text-center text-gray-500">
+              {loadingMore ? "Loading more posts..." : "Scroll for more"}
+            </div>
+          )}
+          {!hasMore && (
+            <div className="p-8 text-center text-gray-500">You've reached the end!</div>
+          )}
         </main>
 
         {/* RIGHT SIDEBAR */}
@@ -478,10 +483,9 @@ export default function HomePage() {
           <div className="bg-gray-900/50 border border-gray-800 rounded-2xl p-4">
             <h3 className="font-bold text-xl mb-4 text-white">Trends for you</h3>
             <div className="space-y-4">
-              {trends.length === 0 ? <p className="text-gray-500 text-sm">No trends yet. Make a post with #hashtags!</p> : 
-                trends.map((trend, i) => (
+              {trends.map((trend, i) => (
                 <div key={i} className="hover:bg-gray-800/50 p-2 -m-2 rounded-lg transition cursor-pointer" onClick={() => router.push(`/explore?tag=${trend.tag}`)}>
-                  <p className="text-gray-500 text-xs">Trending in the world</p>
+                  <p className="text-gray-500 text-xs">Trending</p>
                   <p className="font-bold mt-0.5 text-white">{trend.tag}</p>
                   <p className="text-gray-500 text-xs mt-0.5">{formatNumber(trend.count)} posts</p>
                 </div>
@@ -501,17 +505,9 @@ export default function HomePage() {
                       <p className="text-gray-500 text-sm">@{u.username}</p>
                     </div>
                   </div>
-                  <button 
-                    onClick={(e) => { e.preventDefault(); handleQuickFollow(u.id, u.username); }}
-                    className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition"
-                  >
-                    Follow
-                  </button>
+                  <button onClick={(e) => { e.preventDefault(); handleQuickFollow(u.id, u.username); }} className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition">Follow</button>
                 </Link>
               ))}
-              {suggestedUsers.length === 0 && (
-                <p className="text-gray-500 text-sm">You're following everyone!</p>
-              )}
             </div>
           </div>
         </aside>
@@ -544,23 +540,14 @@ export default function HomePage() {
               <img src={userProfile?.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
               <div className="w-full">
                 <textarea value={newReply} onChange={e => setNewReply(e.target.value)} placeholder="Post your reply" className="w-full bg-transparent outline-none text-white resize-none" rows={2} />
-                <div className="flex justify-end mt-2">
+                <div className="flex justify-between items-center mt-2">
+                  {/* EMOJI PICKER IN REPLY MODAL */}
+                  <EmojiButton onSelect={(emoji) => setNewReply(prev => prev + emoji)} />
                   <button onClick={handleReply} disabled={!newReply.trim() || isReplying} className="bg-green-500 text-black font-bold px-4 py-1.5 rounded-full disabled:opacity-50 flex items-center gap-2">
                     {isReplying ? "Replying..." : <><Send size={16} /> Reply</>}
                   </button>
                 </div>
               </div>
-            </div>
-            <div className="mt-4 max-h-60 overflow-y-auto border-t border-gray-800 pt-4 space-y-3">
-              {replies.map(reply => (
-                <div key={reply.id} className="flex gap-3">
-                  <img src={reply.avatar_url || "/logo.png"} className="w-8 h-8 rounded-full" />
-                  <div>
-                    <p className="font-bold text-white text-sm">{reply.user_name}</p>
-                    <p className="text-gray-300 text-sm">{reply.content}</p>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         </div>
@@ -570,25 +557,8 @@ export default function HomePage() {
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
-        
-        <Link href="/notifications" className="relative">
-          <Bell size={26} />
-          {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-2 bg-green-500 text-black text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full min-w-[20px]">
-              {unreadCount > 20 ? '20+' : unreadCount}
-            </span>
-          )}
-        </Link>
-
-        <Link href="/messages" className="relative">
-          <Mail size={26} className="hover:text-white transition" />
-          {unreadMessages > 0 && (
-            <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full border-2 border-black min-w-[20px]">
-              {unreadMessages > 9 ? '9+' : unreadMessages}
-            </span>
-          )}
-        </Link>
-        
+        <Link href="/notifications" className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-2 bg-green-500 text-black text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full min-w-[20px]">{unreadCount > 20 ? '20+' : unreadCount}</span>}</Link>
+        <Link href="/messages" className="relative"><Mail size={26} className="hover:text-white transition" />{unreadMessages > 0 && <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full border-2 border-black min-w-[20px]">{unreadMessages > 9 ? '9+' : unreadMessages}</span>}</Link>
         {userProfile && <Link href={`/profile/${userProfile.username}`}><User size={26} className="hover:text-white transition" /></Link>}
       </nav>
     </>
