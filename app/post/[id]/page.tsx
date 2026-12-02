@@ -1,6 +1,8 @@
+
 import { Metadata } from "next";
 import { supabase } from "../../supabase"; // Adjust path if needed
 import Link from "next/link";
+export const dynamic = 'force-dynamic';
 
 // This function pulls the post from Supabase and creates the preview
 export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
