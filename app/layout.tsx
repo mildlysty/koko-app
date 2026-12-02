@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
-import NotificationListener from "./NotificationListener"; // <-- 1. IMPORT ADDED
+import NotificationListener from "./NotificationListener";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -25,7 +25,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className={`${inter.className} bg-black text-white antialiased`}>
-        <NotificationListener /> {/* <-- 2. COMPONENT ADDED HERE */}
+        <NotificationListener />
         {children}
       </body>
     </html>

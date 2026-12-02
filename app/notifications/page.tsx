@@ -50,11 +50,16 @@ export default function NotificationsPage() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("notifications")
-      .select(`*, actor:actor_id (username, full_name, avatar_url)`)
+      .select(`
+        *,
+        actor:actor_id (username, full_name, avatar_url)
+      `)
       .eq("user_id", session.user.id)
       .order("created_at", { ascending: false });
+
+    if (error) console.error("Error fetching notifications:", error);
 
     if (data) {
       setNotifications(data);
@@ -147,7 +152,7 @@ export default function NotificationsPage() {
               
               return (
                 <Link 
-                  href={notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
+                  href={notif.type === 'message' ? `/messages?user=${actorUsername}` : notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
                   key={notif.id} 
                   className={`p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer ${!notif.is_read ? "bg-green-500/5" : ""}`}
                   onClick={() => { if (!notif.is_read) supabase.from("notifications").update({ is_read: true }).eq("id", notif.id); }}
@@ -165,6 +170,7 @@ export default function NotificationsPage() {
                       {notif.type === 'reply' && "replied to your post."}
                       {notif.type === 'follow' && "followed you."}
                       {notif.type === 'repost' && "reposted your post."}
+                      {notif.type === 'message' && "sent you a message."}
                     </p>
                   </div>
                 </Link>

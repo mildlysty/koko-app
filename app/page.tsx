@@ -102,7 +102,7 @@ export default function HomePage() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => {
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
         fetchNotifications();
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
@@ -144,7 +144,7 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
-    const { data } = await supabase.from("posts").select(`*, likes (user_id), replies (count), reposts (user_id)`).order("created_at", { ascending: false });
+    const { data } = await supabase.from("posts").select(`*, likes (user_id), replies (id), reposts (user_id)`).order("created_at", { ascending: false });
     if (data) {
       setPosts(data);
       calculateTrends(data);
@@ -187,7 +187,14 @@ export default function HomePage() {
   const fetchNotifications = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    const { data } = await supabase.from("notifications").select("*").eq("user_id", session.user.id).order("created_at", { ascending: false });
+    
+    const { data, error } = await supabase
+      .from("notifications")
+      .select(`*, actor:actor_id (full_name, username, avatar_url)`)
+      .eq("user_id", session.user.id)
+      .order("created_at", { ascending: false });
+
+    if (error) console.error("Error fetching notifications:", error);
     if (data) setNotifications(data);
   };
 
@@ -301,7 +308,6 @@ export default function HomePage() {
                 <span className="hidden lg:block">Notifications</span>
               </Link>
 
-              {/* X-STYLE BLUE MESSAGES BADGE */}
               <Link href="/messages" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative">
                   <Mail size={26} />
@@ -416,7 +422,7 @@ export default function HomePage() {
                   )}
                   
                   <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
-                    <button onClick={(e) => openReplyModal(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.[0]?.count || ""}</span></button>
+                    <button onClick={(e) => openReplyModal(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.length || ""}</span></button>
                     <button onClick={(e) => handleRepost(e, post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div><span>{post.reposts?.length || ""}</span></button>
                     <button onClick={(e) => handleLike(e, post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div><span>{formatNumber(post.likes?.length || 0)}</span></button>
                     <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><BarChart2 size={18}/></div><span>{formatNumber(post.views || 0)}</span></button>

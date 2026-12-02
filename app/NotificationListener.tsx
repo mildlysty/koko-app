@@ -27,11 +27,9 @@ export default function NotificationListener() {
       }, async (payload) => {
         const newNotif = payload.new as any;
         
-        // Fetch the name of the person who did the action
         const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
         const actorName = actor?.full_name || "Someone";
 
-        // Show the appropriate toast
         if (newNotif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
         if (newNotif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
         if (newNotif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
