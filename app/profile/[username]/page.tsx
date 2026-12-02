@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { supabase } from "../../supabase"; 
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon } from "lucide-react";
+import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail } from "lucide-react";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
 
@@ -17,14 +17,12 @@ function ProfileContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isFollowing, setIsFollowing] = useState(false);
   
-  // Stats
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
   const [showFollowersModal, setShowFollowersModal] = useState(false);
   const [modalData, setModalData] = useState<any[]>([]);
   const [modalTitle, setModalTitle] = useState("");
 
-  // Edit Modal State
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
   const [editBio, setEditBio] = useState("");
@@ -47,24 +45,16 @@ function ProfileContent() {
     setEditName(profileData.full_name || "");
     setEditBio(profileData.bio || "");
 
-    // Check if I follow this user
     if (session && session.user.id !== profileData.id) {
-      const { data: followData } = await supabase
-        .from("follows")
-        .select("*")
-        .eq("follower_id", session.user.id)
-        .eq("following_id", profileData.id)
-        .single();
+      const { data: followData } = await supabase.from("follows").select("*").eq("follower_id", session.user.id).eq("following_id", profileData.id).single();
       setIsFollowing(!!followData);
     }
 
-    // Get Stats
     const { count: followers } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profileData.id);
     const { count: following } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profileData.id);
     setFollowersCount(followers || 0);
     setFollowingCount(following || 0);
 
-    // Get Posts
     const { data: postsData } = await supabase.from("posts").select("*").eq("user_name", profileData.username).order("created_at", { ascending: false });
     if (postsData) setPosts(postsData);
     setLoading(false);
@@ -160,13 +150,21 @@ function ProfileContent() {
             <img src={profile?.avatar_url || "/logo.png"} className="w-full h-full object-cover" />
           </div>
           
-          {isOwnProfile ? (
-            <button onClick={() => setIsEditing(true)} className="ml-auto mt-3 border border-gray-600 text-white font-bold px-4 py-1.5 rounded-full hover:bg-gray-900 transition">Edit Profile</button>
-          ) : (
-            <button onClick={handleFollowToggle} className={`ml-auto mt-3 font-bold px-6 py-1.5 rounded-full transition ${isFollowing ? "border border-gray-600 text-white hover:border-red-500 hover:text-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
-              {isFollowing ? "Following" : "Follow"}
-            </button>
-          )}
+          <div className="ml-auto mt-3 flex gap-2">
+            {!isOwnProfile && (
+               <button onClick={() => router.push(`/messages?user=${profile.username}`)} className="border border-gray-600 text-white font-bold p-2 px-3 rounded-full hover:bg-gray-900 transition flex items-center justify-center">
+                 <Mail size={20} />
+               </button>
+            )}
+            
+            {isOwnProfile ? (
+              <button onClick={() => setIsEditing(true)} className="border border-gray-600 text-white font-bold px-4 py-1.5 rounded-full hover:bg-gray-900 transition">Edit Profile</button>
+            ) : (
+              <button onClick={handleFollowToggle} className={`font-bold px-6 py-1.5 rounded-full transition ${isFollowing ? "border border-gray-600 text-white hover:border-red-500 hover:text-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
+                {isFollowing ? "Following" : "Follow"}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-20 px-4 pb-4 border-b border-gray-800">
@@ -202,7 +200,7 @@ function ProfileContent() {
           ))}
         </div>
 
-        {/* FOLLOWERS/FOLLOWING MODAL */}
+        {/* FOLLOWERS MODAL */}
         {showFollowersModal && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
             <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
