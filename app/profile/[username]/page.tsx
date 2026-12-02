@@ -17,11 +17,15 @@ function ProfileContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isFollowing, setIsFollowing] = useState(false);
   
+  // Real-time counts
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
+  
+  // Modal State
   const [showFollowersModal, setShowFollowersModal] = useState(false);
   const [modalData, setModalData] = useState<any[]>([]);
   const [modalTitle, setModalTitle] = useState("");
+  const [modalType, setModalType] = useState<'followers' | 'following'>('followers');
 
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
@@ -33,16 +37,18 @@ function ProfileContent() {
   useEffect(() => {
     fetchProfileData();
 
-    // LIVE FOLLOWER SUBSCRIPTION
+    // LIVE FOLLOWER SUBSCRIPTION (Updates counts in real-time)
     const channel = supabase.channel('live-follows')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'follows' }, () => {
-        // Refresh the counts and lists automatically
-        fetchProfileData();
+        fetchProfileData(); 
+        if (showFollowersModal) {
+          openFollowList(modalType); // Refresh modal if it's open
+        }
       })
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
-  }, [username]);
+  }, [username, showFollowersModal, modalType]);
 
   const fetchProfileData = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -72,8 +78,10 @@ function ProfileContent() {
 
   const handleFollowToggle = async () => {
     if (!currentUser || !profile) return;
+    
     if (isFollowing) {
       await supabase.from("follows").delete().match({ follower_id: currentUser.id, following_id: profile.id });
+      toast.success(`Unfollowed @${profile.username}`);
     } else {
       await supabase.from("follows").insert([{ follower_id: currentUser.id, following_id: profile.id }]);
       toast.success(`Followed @${profile.username}`);
@@ -81,6 +89,7 @@ function ProfileContent() {
   };
 
   const openFollowList = async (type: 'followers' | 'following') => {
+    setModalType(type);
     setModalTitle(type === 'followers' ? 'Followers' : 'Following');
     setShowFollowersModal(true);
     
@@ -185,8 +194,12 @@ function ProfileContent() {
           </div>
           
           <div className="flex items-center gap-4 mt-4 text-sm">
-             <button onClick={() => openFollowList('following')} className="hover:underline"><span className="font-bold text-white">{followingCount}</span> <span className="text-gray-500">Following</span></button>
-             <button onClick={() => openFollowList('followers')} className="hover:underline"><span className="font-bold text-white">{followersCount}</span> <span className="text-gray-500">Followers</span></button>
+             <button onClick={() => openFollowList('following')} className="hover:underline">
+               <span className="font-bold text-white">{followingCount}</span> <span className="text-gray-500">Following</span>
+             </button>
+             <button onClick={() => openFollowList('followers')} className="hover:underline">
+               <span className="font-bold text-white">{followersCount}</span> <span className="text-gray-500">Followers</span>
+             </button>
           </div>
         </div>
 
@@ -206,11 +219,11 @@ function ProfileContent() {
           ))}
         </div>
 
-        {/* FOLLOWERS MODAL */}
+        {/* FOLLOWERS / FOLLOWING MODAL */}
         {showFollowersModal && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
             <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
-              <div className="flex items-center p-4 border-b border-gray-800 bg-black/80">
+              <div className="flex items-center p-4 border-b border-gray-800 bg-black/80 sticky top-0 z-10">
                 <button onClick={() => setShowFollowersModal(false)} className="text-white hover:bg-gray-800 p-2 rounded-full transition mr-4"><X size={20} /></button>
                 <h2 className="text-xl font-bold text-white">{modalTitle}</h2>
               </div>
