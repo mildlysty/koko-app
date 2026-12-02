@@ -5,7 +5,7 @@ import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, 
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
 
 const formatNumber = (num: number) => {
   if (!num) return "";
@@ -75,10 +75,8 @@ export default function HomePage() {
   const [trends, setTrends] = useState<{tag: string, count: number}[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
-  
-  // Use a Ref to track seen notifications to prevent duplicate popups
-  const seenNotifications = useRef<Set<string>>(new Set());
   const unreadCount = notifications.filter(n => !n.is_read).length;
+  const [unreadMessages, setUnreadMessages] = useState(0);
   
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
@@ -88,33 +86,15 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // --- POPUP HANDLER ---
-  const triggerPopup = async (notif: any) => {
-    if (seenNotifications.current.has(notif.id)) return;
-    seenNotifications.current.add(notif.id);
-
-    const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', notif.actor_id).single();
-    const actorName = actor?.full_name || "Someone";
-
-    if (notif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
-    if (notif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
-    if (notif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
-    if (notif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
-    if (notif.type === 'message') toast(`${actorName} sent you a message!`, { icon: '✉️' });
-  };
-
-  // 1. Initial Data Load
   useEffect(() => {
     checkUser(); 
     fetchPosts();
   }, []); 
 
-  // 2. Realtime Subscriptions (Waits for userId to be populated)
   useEffect(() => {
     if (!userId) return; 
 
     const channel = supabase.channel(`user-realtime-${userId}`)
-      // Feed Updates
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
         if (payload.eventType === 'INSERT') setPosts(prev => [payload.new, ...prev]);
         if (payload.eventType === 'UPDATE') setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
@@ -122,14 +102,14 @@ export default function HomePage() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
-      
-      // Notifications
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
-        const newNotif = payload.new as any;
-        if (newNotif.user_id === userId) {
-          fetchNotifications();
-          triggerPopup(newNotif);
-        }
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => {
+        fetchNotifications();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        if (payload.new.receiver_id === userId) setUnreadMessages(prev => prev + 1);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
+        if (payload.new.receiver_id === userId && payload.new.is_read === true) fetchUnreadMessages(userId);
       })
       .subscribe();
 
@@ -145,7 +125,13 @@ export default function HomePage() {
       setUserProfile(data); 
       fetchNotifications(); 
       fetchModerationAndBookmarks(session.user.id); 
+      fetchUnreadMessages(session.user.id); 
     }
+  };
+
+  const fetchUnreadMessages = async (uid: string) => {
+    const { count } = await supabase.from('messages').select('*', { count: 'exact', head: true }).eq('receiver_id', uid).eq('is_read', false);
+    setUnreadMessages(count || 0);
   };
 
   const fetchModerationAndBookmarks = async (uid: string) => {
@@ -228,15 +214,7 @@ export default function HomePage() {
   const handleReply = async () => {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
-    
-    await supabase.from("replies").insert([{ 
-      post_id: replyingTo.id, 
-      user_id: userId, 
-      content: newReply, 
-      user_name: userProfile.username, 
-      avatar_url: userProfile.avatar_url 
-    }]);
-    
+    await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
     setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts();
     setIsReplying(false);
   };
@@ -244,28 +222,17 @@ export default function HomePage() {
   const handleLike = async (e: React.MouseEvent, post: any, isLikedByMe: boolean) => {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
-    
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, likes: isLikedByMe ? p.likes.filter((l: any) => l.user_id !== userId) : [...p.likes, { user_id: userId }] } : p));
-    
-    if (isLikedByMe) {
-      await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
-    } else {
-      await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
-    }
+    if (isLikedByMe) await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
+    else await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
   };
 
   const handleRepost = async (e: React.MouseEvent, post: any, isRepostedByMe: boolean) => {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
-    
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, reposts: isRepostedByMe ? p.reposts.filter((r: any) => r.user_id !== userId) : [...p.reposts, { user_id: userId }] } : p));
-    
-    if (isRepostedByMe) {
-      await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
-    } else { 
-      await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
-      toast.success("Reposted!"); 
-    }
+    if (isRepostedByMe) await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
+    else { await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); toast.success("Reposted!"); }
   };
 
   const handleBookmark = async (e: React.MouseEvent, postId: number, isBookmarked: boolean) => {
@@ -297,13 +264,7 @@ export default function HomePage() {
   const handleBlock = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('blocks').insert([{ user_id: userId, blocked_user_id: targetUserId }]); setBlockedUsers([...blockedUsers, targetUserId]); setActiveMenu(null); toast.success("User blocked."); };
   const handleReport = async (e: React.MouseEvent, postId: number) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('reports').insert([{ reporter_id: userId, post_id: postId, reason: "Inappropriate" }]); setActiveMenu(null); toast.success("Post reported."); };
 
-  const openReplyModal = async (e: React.MouseEvent, post: any) => { 
-    e.preventDefault(); 
-    e.stopPropagation(); 
-    setReplyingTo(post); 
-    fetchReplies(post.id); 
-  };
-  
+  const openReplyModal = async (e: React.MouseEvent, post: any) => { e.preventDefault(); e.stopPropagation(); setReplyingTo(post); fetchReplies(post.id); };
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
 
   const formatTime = (dateString: string) => {
@@ -322,7 +283,6 @@ export default function HomePage() {
 
   return (
     <>
-      <Toaster position="bottom-left" richColors />
       <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full" onClick={() => setActiveMenu(null)}>
         
         {/* LEFT SIDEBAR */}
@@ -341,7 +301,19 @@ export default function HomePage() {
                 <span className="hidden lg:block">Notifications</span>
               </Link>
 
-              <Link href="/messages" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Mail size={26} /> <span className="hidden lg:block">Messages</span></Link>
+              {/* X-STYLE BLUE MESSAGES BADGE */}
+              <Link href="/messages" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
+                <div className="relative">
+                  <Mail size={26} />
+                  {unreadMessages > 0 && (
+                    <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[11px] font-bold w-5 h-5 flex items-center justify-center rounded-full border-2 border-black">
+                      {unreadMessages > 9 ? '9+' : unreadMessages}
+                    </span>
+                  )}
+                </div>
+                <span className="hidden lg:block">Messages</span>
+              </Link>
+              
               <Link href="/bookmarks" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Bookmark size={26} /> <span className="hidden lg:block">Bookmarks</span></Link>
               {userProfile && <Link href={`/profile/${userProfile.username}`} className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><User size={26} /> <span className="hidden lg:block">Profile</span></Link>}
             </nav>
@@ -408,7 +380,6 @@ export default function HomePage() {
             return (
               <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative cursor-pointer block">
                 <ViewTracker postId={post.id} onViewed={() => handlePostViewed(post.id)} />
-
                 <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
                   <img src={post.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
                 </div>
@@ -437,7 +408,6 @@ export default function HomePage() {
                   </div>
 
                   {post.content && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap text-white">{post.content}</p>}
-                  
                   {url && !post.image_url && <div onClick={e => e.stopPropagation()}><LinkPreview url={url} /></div>}
                   {post.image_url && (
                     <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800 cursor-pointer" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLightboxImage(post.image_url); }}>
@@ -514,7 +484,6 @@ export default function HomePage() {
               <h3 className="font-bold text-white">Reply</h3>
               <button onClick={() => setReplyingTo(null)} className="text-gray-500 hover:text-white"><X size={20} /></button>
             </div>
-            
             <div className="flex gap-3 mb-4">
               <img src={replyingTo.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
               <div>
@@ -522,7 +491,6 @@ export default function HomePage() {
                 <p className="text-gray-400 text-sm">{replyingTo.content}</p>
               </div>
             </div>
-
             <div className="flex gap-3 border-t border-gray-800 pt-4">
               <img src={userProfile?.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
               <div className="w-full">
@@ -534,8 +502,6 @@ export default function HomePage() {
                 </div>
               </div>
             </div>
-
-            {/* Existing Replies List */}
             <div className="mt-4 max-h-60 overflow-y-auto border-t border-gray-800 pt-4 space-y-3">
               {replies.map(reply => (
                 <div key={reply.id} className="flex gap-3">
@@ -556,7 +522,7 @@ export default function HomePage() {
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
         <Link href="/notifications" className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-4 h-4 flex items-center justify-center rounded-full">{unreadCount}</span>}</Link>
-        <Link href="/messages"><Mail size={26} className="hover:text-white transition" /></Link>
+        <Link href="/messages" className="relative"><Mail size={26} className="hover:text-white transition" />{unreadMessages > 0 && <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[11px] font-bold w-4 h-4 flex items-center justify-center rounded-full border-2 border-black">{unreadMessages}</span>}</Link>
         {userProfile && <Link href={`/profile/${userProfile.username}`}><User size={26} className="hover:text-white transition" /></Link>}
       </nav>
     </>

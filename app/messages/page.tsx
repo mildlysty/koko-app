@@ -5,7 +5,7 @@ import { supabase } from "../supabase";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Send, Search, ArrowLeft, CheckCheck } from "lucide-react";
 import Link from "next/link";
-import { toast, Toaster } from "sonner"; // <-- Added Toast import here
+import { toast, Toaster } from "sonner";
 
 function MessagesContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -16,7 +16,6 @@ function MessagesContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [latestMessages, setLatestMessages] = useState<{[key: string]: any}>({});
   
-  // Typing & Presence State
   const [isTyping, setIsTyping] = useState(false);
   const [isOnline, setIsOnline] = useState(false);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -30,7 +29,6 @@ function MessagesContent() {
     init();
   }, []);
 
-  // Listen for new messages globally to update the Inbox (Left Sidebar)
   useEffect(() => {
     if (!currentUser) return;
 
@@ -38,12 +36,10 @@ function MessagesContent() {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
         const newMsg = payload.new;
         
-        // Update the latest message preview for the inbox
         if (newMsg.sender_id === currentUser.id || newMsg.receiver_id === currentUser.id) {
           const otherId = newMsg.sender_id === currentUser.id ? newMsg.receiver_id : newMsg.sender_id;
           setLatestMessages(prev => ({ ...prev, [otherId]: newMsg }));
           
-          // If the message is for the currently open chat, add it to the chat window
           if (selectedUser && (newMsg.sender_id === selectedUser.id || newMsg.receiver_id === selectedUser.id)) {
             setMessages(prev => {
               if (prev.find(m => m.id === newMsg.id)) return prev;
@@ -59,7 +55,6 @@ function MessagesContent() {
     return () => { supabase.removeChannel(inboxChannel); };
   }, [currentUser, selectedUser]);
 
-  // Listen for Read receipts
   useEffect(() => {
     if (!selectedUser || !currentUser) return;
     const readChannel = supabase.channel('read-receipts')
@@ -71,28 +66,23 @@ function MessagesContent() {
     return () => { supabase.removeChannel(readChannel); };
   }, [selectedUser, currentUser]);
 
-  // PRESENCE & TYPING INDICATORS
   useEffect(() => {
     if (!currentUser || !selectedUser) return;
 
-    // Create a unique channel for this specific conversation
     const chatRoom = supabase.channel(`chat_room_${selectedUser.id}`, {
       config: { presence: { key: currentUser.id } }
     });
 
     chatRoom
-      // Listen for typing events
       .on('broadcast', { event: 'typing' }, (payload) => {
         if (payload.payload.userId === selectedUser.id) setIsTyping(true);
       })
       .on('broadcast', { event: 'stop_typing' }, (payload) => {
         if (payload.payload.userId === selectedUser.id) setIsTyping(false);
       })
-      // Listen for presence (online status)
       .on('presence', { event: 'sync' }, () => {
         const state = chatRoom.presenceState();
-        const userIsOnline = Object.keys(state).includes(selectedUser.id);
-        setIsOnline(userIsOnline);
+        setIsOnline(Object.keys(state).includes(selectedUser.id));
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
@@ -121,7 +111,6 @@ function MessagesContent() {
       }
     }
     
-    // Fetch latest messages for inbox previews
     const { data: allMsgs } = await supabase.from("messages")
       .select("*")
       .or(`sender_id.eq.${session.user.id},receiver_id.eq.${session.user.id}`)
@@ -154,13 +143,13 @@ function MessagesContent() {
 
   const markMessagesRead = async (otherUserId: string) => {
     await supabase.from("messages").update({ is_read: true }).eq("sender_id", otherUserId).eq("receiver_id", currentUser.id).eq("is_read", false);
+    await supabase.from("notifications").update({ is_read: true }).eq("user_id", currentUser.id).eq("actor_id", otherUserId).eq("type", "message");
   };
 
   const scrollToBottom = () => {
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
   };
 
-  // TYPING LOGIC
   const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
     setNewMessage(e.target.value);
     if (!selectedUser || !currentUser) return;
@@ -181,9 +170,6 @@ function MessagesContent() {
     
     const content = newMessage;
     setNewMessage("");
-    
-    // DEBUG LOG
-    console.log("Attempting to send:", { sender: currentUser.id, receiver: selectedUser.id, content: content });
 
     const { error } = await supabase.from("messages").insert([{ 
       sender_id: currentUser.id, 
@@ -193,11 +179,10 @@ function MessagesContent() {
 
     if (error) {
       console.error("Supabase Insert Error:", error);
-      toast.error(`Failed to send: ${error.message}`); // <-- Clean toast instead of alert
+      toast.error(`Failed to send: ${error.message}`);
     }
   };
 
-  // Sort profiles by who has the most recent message
   const sortedProfiles = [...profiles].sort((a, b) => {
     const timeA = latestMessages[a.id]?.created_at || 0;
     const timeB = latestMessages[b.id]?.created_at || 0;
@@ -207,6 +192,7 @@ function MessagesContent() {
   return (
     <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full bg-black">
       <Toaster position="bottom-left" richColors />
+      
       {/* LEFT SIDEBAR: CHAT LIST */}
       <div className={`w-full md:w-[380px] border-r border-gray-800 flex-shrink-0 flex flex-col ${selectedUser ? 'hidden md:flex' : 'flex'}`}>
         <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4">
@@ -235,7 +221,6 @@ function MessagesContent() {
                   )}
                 </div>
                 <p className="text-gray-500 text-sm truncate">@{profile.username}</p>
-                {/* PREVIEW OF LATEST MESSAGE */}
                 {latestMessages[profile.id] && (
                   <p className={`text-sm truncate mt-1 ${!latestMessages[profile.id].is_read && latestMessages[profile.id].receiver_id === currentUser?.id ? 'text-white font-bold' : 'text-gray-500'}`}>
                     {latestMessages[profile.id].content}
@@ -255,7 +240,6 @@ function MessagesContent() {
               <button onClick={() => setSelectedUser(null)} className="md:hidden text-white"><ArrowLeft size={20} /></button>
               <div className="relative">
                 <img src={selectedUser.avatar_url || "/logo.png"} alt="User" className="w-8 h-8 rounded-full object-cover bg-gray-700" />
-                {/* ONLINE STATUS DOT */}
                 {isOnline && <span className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-black rounded-full"></span>}
               </div>
               <div>
