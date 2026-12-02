@@ -23,10 +23,16 @@ export default function NotificationsPage() {
   useEffect(() => {
     if (!userId) return;
 
-    const channel = supabase.channel('live-notifications')
+    const channel = supabase.channel('live-notifications-page')
+      // Listen for NEW notifications
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => {
         fetchNotifications();
       })
+      // Listen for READ notifications (so the badge updates if marked as read)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications' }, () => {
+        fetchNotifications();
+      })
+      // Listen for new messages to update the blue badge
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
         fetchUnreadMessages();
       })
@@ -73,8 +79,16 @@ export default function NotificationsPage() {
   const markAsRead = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    await supabase.from("notifications").update({ is_read: true }).eq("user_id", session.user.id).eq("is_read", false);
-    fetchNotifications();
+    
+    // Update database
+    await supabase.from("notifications")
+      .update({ is_read: true })
+      .eq("user_id", session.user.id)
+      .eq("is_read", false);
+      
+    // Instantly update UI
+    setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    setUnreadCount(0);
   };
 
   const getIcon = (type: string) => {
@@ -152,32 +166,45 @@ export default function NotificationsPage() {
           {notifications.length === 0 ? (
             <div className="p-8 text-center text-gray-500">No notifications yet.</div>
           ) : (
-            notifications.map((notif) => (
-              <Link 
-                href={notif.type === 'message' ? `/messages?user=${notif.actor?.username}` : notif.post_id ? `/post/${notif.post_id}` : `/profile/${notif.actor?.username}`} 
-                key={notif.id} 
-                className={`p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer ${!notif.is_read ? "bg-green-500/5" : ""}`}
-              >
-                <div className="w-10 flex justify-end pt-1">
-                  {getIcon(notif.type)}
-                </div>
-                <div className="w-full">
-                  <div className="flex items-center gap-2">
-                    <img src={notif.actor?.avatar_url || "/logo.png"} alt="User" className="w-8 h-8 rounded-full object-cover" />
-                    <span className="font-bold text-white">{notif.actor?.full_name}</span>
-                    <span className="text-gray-500 text-sm">@{notif.actor?.username}</span>
-                    {!notif.is_read && <div className="w-2 h-2 rounded-full bg-green-500 ml-auto"></div>}
+            notifications.map((notif) => {
+              // Safe checks so the page doesn't break if a user is deleted
+              const actorName = notif.actor?.full_name || "Someone";
+              const actorUsername = notif.actor?.username || "user";
+              const actorAvatar = notif.actor?.avatar_url || "/logo.png";
+              
+              return (
+                <Link 
+                  href={notif.type === 'message' ? `/messages?user=${actorUsername}` : notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
+                  key={notif.id} 
+                  className={`p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer ${!notif.is_read ? "bg-green-500/5" : ""}`}
+                  onClick={async () => {
+                    // When you click a specific notification, mark only THAT one as read
+                    if (!notif.is_read) {
+                      await supabase.from("notifications").update({ is_read: true }).eq("id", notif.id);
+                    }
+                  }}
+                >
+                  <div className="w-10 flex justify-end pt-1">
+                    {getIcon(notif.type)}
                   </div>
-                  <p className="mt-2 text-[15px] text-gray-300">
-                    {notif.type === 'like' && "liked your post."}
-                    {notif.type === 'reply' && "replied to your post."}
-                    {notif.type === 'follow' && "followed you."}
-                    {notif.type === 'repost' && "reposted your post."}
-                    {notif.type === 'message' && "sent you a message."}
-                  </p>
-                </div>
-              </Link>
-            ))
+                  <div className="w-full">
+                    <div className="flex items-center gap-2">
+                      <img src={actorAvatar} alt="User" className="w-8 h-8 rounded-full object-cover" />
+                      <span className="font-bold text-white">{actorName}</span>
+                      <span className="text-gray-500 text-sm">@{actorUsername}</span>
+                      {!notif.is_read && <div className="w-2 h-2 rounded-full bg-green-500 ml-auto"></div>}
+                    </div>
+                    <p className="mt-2 text-[15px] text-gray-300">
+                      {notif.type === 'like' && "liked your post."}
+                      {notif.type === 'reply' && "replied to your post."}
+                      {notif.type === 'follow' && "followed you."}
+                      {notif.type === 'repost' && "reposted your post."}
+                      {notif.type === 'message' && "sent you a message."}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })
           )}
         </div>
       </main>
