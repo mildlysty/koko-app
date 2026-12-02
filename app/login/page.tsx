@@ -79,8 +79,20 @@ export default function LoginPage() {
         return;
       }
       
-      // 3. Create Profile Row in database
+      // 3. FORCE LOGIN IMMEDIATELY (This fixes the permission error)
       if (authData.user) {
+        const { error: signInError } = await supabase.auth.signInWithPassword({ 
+          email, 
+          password 
+        });
+
+        if (signInError) {
+           setErrorMsg(signInError.message);
+           toast.error(signInError.message);
+           return;
+        }
+
+        // 4. Create Profile Row (now that we are logged in!)
         const { error: profileError } = await supabase.from("profiles").insert([
           {
             id: authData.user.id,
@@ -97,7 +109,7 @@ export default function LoginPage() {
         }
       }
       
-      toast.success("Account created! Logging you in...");
+      toast.success("Account created! Welcome to KOKO.");
       router.push("/"); 
       
     } else {
