@@ -85,18 +85,37 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // --- LIVE SUBSCRIPTION ---
   useEffect(() => {
-    checkUser(); fetchPosts();
+    checkUser(); 
+    fetchPosts();
+
+    // Listen to ALL realtime changes
     const channel = supabase.channel('schema-db-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => fetchNotifications())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookmarks' }, () => checkUser())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
+        const newNotif = payload.new as any;
+        
+        // If the notification is for YOU, show a toast popup
+        if (newNotif.user_id === userId) {
+          fetchNotifications();
+          
+          const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
+          const actorName = actor?.full_name || "Someone";
+
+          if (newNotif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
+          if (newNotif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
+          if (newNotif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
+          if (newNotif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
+        }
+      })
       .subscribe();
+
     return () => { supabase.removeChannel(channel); };
-  }, [replyingTo]);
+  }, [replyingTo]); // Removed userId from dependencies to prevent reconnects
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -188,15 +207,8 @@ export default function HomePage() {
     setIsReplying(true);
     await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
     
-    // FIXED: Notification Insert for Reply
     if (replyingTo.user_id !== userId) {
-      const { error } = await supabase.from("notifications").insert([{ 
-        user_id: replyingTo.user_id, 
-        actor_id: userId, 
-        type: 'reply', 
-        post_id: replyingTo.id 
-      }]);
-      if (error) console.log("Notification Error:", error.message);
+      await supabase.from("notifications").insert([{ user_id: replyingTo.user_id, actor_id: userId, type: 'reply', post_id: replyingTo.id }]);
     }
     
     setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
@@ -206,20 +218,16 @@ export default function HomePage() {
   const handleLike = async (e: React.MouseEvent, post: any, isLikedByMe: boolean) => {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
+    
+    // Optimistic UI Update (Instant visual change)
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, likes: isLikedByMe ? p.likes.filter((l: any) => l.user_id !== userId) : [...p.likes, { user_id: userId }] } : p));
-    if (isLikedByMe) await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
-    else {
+    
+    if (isLikedByMe) {
+      await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
+    } else {
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
-      
-      // FIXED: Notification Insert for Like
       if (post.user_id !== userId) {
-        const { error } = await supabase.from("notifications").insert([{ 
-          user_id: post.user_id, 
-          actor_id: userId, 
-          type: 'like', 
-          post_id: post.id 
-        }]);
-        if (error) console.log("Notification Error:", error.message);
+        await supabase.from("notifications").insert([{ user_id: post.user_id, actor_id: userId, type: 'like', post_id: post.id }]);
       }
     }
   };
@@ -227,20 +235,16 @@ export default function HomePage() {
   const handleRepost = async (e: React.MouseEvent, post: any, isRepostedByMe: boolean) => {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
+    
+    // Optimistic UI Update (Instant visual change)
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, reposts: isRepostedByMe ? p.reposts.filter((r: any) => r.user_id !== userId) : [...p.reposts, { user_id: userId }] } : p));
-    if (isRepostedByMe) await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
-    else { 
+    
+    if (isRepostedByMe) {
+      await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
+    } else { 
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
-      
-      // FIXED: Notification Insert for Repost
       if (post.user_id !== userId) {
-        const { error } = await supabase.from("notifications").insert([{ 
-          user_id: post.user_id, 
-          actor_id: userId, 
-          type: 'repost', 
-          post_id: post.id 
-        }]);
-        if (error) console.log("Notification Error:", error.message);
+        await supabase.from("notifications").insert([{ user_id: post.user_id, actor_id: userId, type: 'repost', post_id: post.id }]);
       }
       toast.success("Reposted!"); 
     }
@@ -294,7 +298,7 @@ export default function HomePage() {
 
   return (
     <>
-      <Toaster position="top-center" richColors />
+      <Toaster position="bottom-left" richColors />
       <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full" onClick={() => setActiveMenu(null)}>
         
         {/* LEFT SIDEBAR */}
