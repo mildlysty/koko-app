@@ -64,37 +64,20 @@ export default function LoginPage() {
         return;
       }
 
-      // 2. Create the user. If "Confirm Email" is OFF, this auto-logs them in.
-      const { data: authData, error: authError } = await supabase.auth.signUp({ 
+      // 2. Create the user. 
+      // The SQL Trigger we created will automatically handle creating the Profile row!
+      const { error } = await supabase.auth.signUp({ 
         email, 
         password,
         options: {
-          data: { username: cleanUsername, full_name: cleanUsername }
+          data: { username: cleanUsername, full_name: username }
         }
       });
 
-      if (authError) {
-        setErrorMsg(authError.message);
-        toast.error(authError.message);
+      if (error) {
+        setErrorMsg(error.message);
+        toast.error(error.message);
         return;
-      }
-      
-      // 3. Create Profile Row in database (since they are now logged in)
-      if (authData.user) {
-        const { error: profileError } = await supabase.from("profiles").insert([
-          {
-            id: authData.user.id,
-            username: cleanUsername,
-            full_name: cleanUsername,
-            avatar_url: "", 
-          },
-        ]);
-
-        if (profileError) {
-           setErrorMsg(profileError.message);
-           toast.error(profileError.message);
-           return;
-        }
       }
       
       toast.success("Account created! Welcome to KOKO.");
