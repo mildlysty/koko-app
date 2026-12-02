@@ -1,11 +1,41 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, UserPlus } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
+
+// HELPER: Format numbers like X (1,234 -> 1.2K)
+const formatNumber = (num: number) => {
+  if (!num) return "";
+  if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+  return num.toString();
+};
+
+// HELPER: Track Views when post enters screen
+const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => void }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const hasViewed = useRef(false);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && !hasViewed.current) {
+          hasViewed.current = true;
+          supabase.rpc('increment_post_views', { post_id_param: postId }).then(onViewed);
+        }
+      },
+      { threshold: 0.5 } // Trigger when 50% of post is visible
+    );
+    if (ref.current) observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [postId]);
+
+  return <div ref={ref} className="absolute inset-0 pointer-events-none -z-10" />;
+};
 
 const LinkPreview = ({ url }: { url: string }) => {
   const [data, setData] = useState<any>(null);
@@ -39,24 +69,19 @@ export default function HomePage() {
   const [userProfile, setUserProfile] = useState<any>(null);
   const [userId, setUserId] = useState<string | null>(null);
 
-  // Moderation & Bookmarks
   const [activeMenu, setActiveMenu] = useState<number | null>(null);
   const [mutedUsers, setMutedUsers] = useState<string[]>([]);
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [bookmarkedPosts, setBookmarkedPosts] = useState<number[]>([]);
   const [postToDelete, setPostToDelete] = useState<number | null>(null);
-  
-  // Lightbox
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
-  // Trends & Suggestions
   const [trends, setTrends] = useState<{tag: string, count: number}[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
-
-  // Notifications & Replies
   const [notifications, setNotifications] = useState<any[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const unreadCount = notifications.filter(n => !n.is_read).length;
+  
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [newReply, setNewReply] = useState("");
@@ -106,6 +131,11 @@ export default function HomePage() {
     setLoading(false);
   };
 
+  // Instantly update the UI when a view is counted
+  const handlePostViewed = (postId: number) => {
+    setPosts(prev => prev.map(p => p.id === postId ? { ...p, views: (p.views || 0) + 1 } : p));
+  };
+
   const calculateTrends = (allPosts: any[]) => {
     const hashtagCount: { [key: string]: number } = {};
     const regex = /#[\w]+/g;
@@ -117,17 +147,13 @@ export default function HomePage() {
         });
       }
     });
-    const sortedTrends = Object.keys(hashtagCount)
-      .map(tag => ({ tag, count: hashtagCount[tag] }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 4);
+    const sortedTrends = Object.keys(hashtagCount).map(tag => ({ tag, count: hashtagCount[tag] })).sort((a, b) => b.count - a.count).slice(0, 4);
     setTrends(sortedTrends);
   };
 
   const fetchSuggestedUsers = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    // Simplified logic: get random profiles not the current user
     const { data } = await supabase.from('profiles').select('*').neq('id', session.user.id).limit(3);
     if (data) setSuggestedUsers(data);
   };
@@ -165,7 +191,7 @@ export default function HomePage() {
       const { error: uploadError } = await supabase.storage.from('media').upload(`posts/${fileName}`, imageFile);
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
-    const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url }]);
+    const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
     if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
     setIsPosting(false);
   };
@@ -211,7 +237,7 @@ export default function HomePage() {
   const handleShare = (postId: number) => {
     const url = `${window.location.origin}/profile/${userProfile.username}`; 
     if (navigator.share) navigator.share({ title: 'Check out this post on KOKO!', url }).catch(console.error);
-    else { navigator.clipboard.writeText(url); toast.success("Link copied to clipboard!"); }
+    else { navigator.clipboard.writeText(url); toast.success("Link copied!"); }
   };
 
   const confirmDeletePost = async () => {
@@ -224,7 +250,7 @@ export default function HomePage() {
   const handleBlock = async (targetUserId: string) => { if (!userId) return; await supabase.from('blocks').insert([{ user_id: userId, blocked_user_id: targetUserId }]); setBlockedUsers([...blockedUsers, targetUserId]); setActiveMenu(null); toast.success("User blocked."); };
   const handleReport = async (postId: number) => { if (!userId) return; await supabase.from('reports').insert([{ reporter_id: userId, post_id: postId, reason: "Inappropriate" }]); setActiveMenu(null); toast.success("Post reported."); };
 
-  const openReplyModal = async (post: any) => { setReplyingTo(post); fetchReplies(post.id); await supabase.rpc('increment_post_views', { post_id_param: post.id }); fetchPosts(); };
+  const openReplyModal = async (post: any) => { setReplyingTo(post); fetchReplies(post.id); };
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
 
   const formatTime = (dateString: string) => {
@@ -313,6 +339,10 @@ export default function HomePage() {
 
             return (
               <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative">
+                
+                {/* INVISIBLE VIEW TRACKER */}
+                <ViewTracker postId={post.id} onViewed={() => handlePostViewed(post.id)} />
+
                 <Link href={`/profile/${post.user_name}`} className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
                   <img src={post.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
                 </Link>
@@ -352,8 +382,8 @@ export default function HomePage() {
                   <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
                     <button onClick={() => openReplyModal(post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.[0]?.count || ""}</span></button>
                     <button onClick={() => handleRepost(post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div><span>{post.reposts?.length || ""}</span></button>
-                    <button onClick={() => handleLike(post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div><span>{post.likes?.length || ""}</span></button>
-                    <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><BarChart2 size={18}/></div><span>{post.views || ""}</span></button>
+                    <button onClick={() => handleLike(post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div><span>{formatNumber(post.likes?.length || 0)}</span></button>
+                    <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><BarChart2 size={18}/></div><span>{formatNumber(post.views || 0)}</span></button>
                     
                     <div className="flex gap-2">
                       <button onClick={() => handleBookmark(post.id, isBookmarked)} className={`transition flex items-center gap-1 text-sm group ${isBookmarked ? "text-green-500" : "hover:text-green-500"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Bookmark size={18} fill={isBookmarked ? "currentColor" : "none"}/></div></button>
@@ -366,17 +396,15 @@ export default function HomePage() {
           })}
         </main>
 
-        {/* RIGHT SIDEBAR (TRENDS & WHO TO FOLLOW) */}
+        {/* RIGHT SIDEBAR */}
         <aside className="hidden lg:flex flex-col w-[350px] p-4 sticky top-0 h-screen flex-shrink-0 space-y-4">
-          
-          {/* TRENDS */}
           <div className="bg-gray-900/50 border border-gray-800 rounded-2xl p-4">
             <h3 className="font-bold text-xl mb-4 text-white">Trends for you</h3>
             <div className="space-y-4">
-              {trends.length === 0 ? <p className="text-gray-500 text-sm">No trends yet.</p> : 
+              {trends.length === 0 ? <p className="text-gray-500 text-sm">No trends yet. Make a post with #hashtags!</p> : 
                 trends.map((trend, i) => (
                 <div key={i} className="hover:bg-gray-800/50 p-2 -m-2 rounded-lg transition cursor-pointer">
-                  <p className="text-gray-500 text-xs">Trending in Tech</p>
+                  <p className="text-gray-500 text-xs">Trending</p>
                   <p className="font-bold mt-0.5 text-white">{trend.tag}</p>
                   <p className="text-gray-500 text-xs mt-0.5">{trend.count} posts</p>
                 </div>
@@ -384,7 +412,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* WHO TO FOLLOW */}
           <div className="bg-gray-900/50 border border-gray-800 rounded-2xl p-4">
             <h3 className="font-bold text-xl mb-4 text-white">Who to follow</h3>
             <div className="space-y-3">
@@ -402,11 +429,10 @@ export default function HomePage() {
               ))}
             </div>
           </div>
-
         </aside>
       </div>
 
-      {/* IMAGE LIGHTBOX */}
+      {/* LIGHTBOX */}
       {lightboxImage && (
         <div className="fixed inset-0 bg-black/95 z-[200] flex items-center justify-center p-4" onClick={() => setLightboxImage(null)}>
           <button className="absolute top-4 right-4 text-white hover:bg-gray-800 p-2 rounded-full transition"><X size={24} /></button>
@@ -414,9 +440,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* OTHER MODALS (Delete, Notifications, Reply - Truncated for brevity but keep them from previous code) */}
-      {/* ... */}
-      
+      {/* MODALS (Truncated for brevity, keep from previous) */}
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
