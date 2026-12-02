@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import EmojiButton from "./components/EmojiPicker"; // Import Emoji Picker
+import EmojiButton from "./components/EmojiPicker"; // <-- CRITICAL IMPORT ADDED
 
 const formatNumber = (num: number) => {
   if (!num) return "";
@@ -41,7 +41,6 @@ export default function HomePage() {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isPosting, setIsPosting] = useState(false);
   
-  // PAGINATION STATE
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -79,16 +78,12 @@ export default function HomePage() {
     fetchGlobalTrends();
   }, []); 
 
-  // INITIAL FETCH AND REAL-TIME
   useEffect(() => {
     if (!userId) return; 
-    
-    // Only fetch posts once we have the user (so we know who to filter out)
     fetchPosts(true); 
 
     const channel = supabase.channel(`user-realtime-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
-        // Only add to top if we are on page 0 (prevent jumpiness when loading older posts)
         if (page === 0) setPosts(prev => [payload.new, ...prev]);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts(true))
@@ -106,7 +101,6 @@ export default function HomePage() {
     return () => { supabase.removeChannel(channel); };
   }, [userId, page]); 
 
-  // INFINITE SCROLL OBSERVER
   useEffect(() => {
     const observer = new IntersectionObserver(
       entries => {
@@ -169,7 +163,6 @@ export default function HomePage() {
       if (reset) {
         setPosts(data);
       } else {
-        // Filter out duplicates just in case
         setPosts(prev => {
           const existingIds = new Set(prev.map(p => p.id));
           const newPosts = data.filter(p => !existingIds.has(p.id));
@@ -180,9 +173,7 @@ export default function HomePage() {
       
       if (data.length < POSTS_PER_PAGE) setHasMore(false);
       
-      if (reset) {
-        fetchSuggestedUsers();
-      }
+      if (reset) fetchSuggestedUsers();
     }
     setLoading(false);
     setLoadingMore(false);
@@ -389,7 +380,6 @@ export default function HomePage() {
                 <div className="flex gap-2 text-green-500">
                   <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleImageChange} />
                   <button onClick={() => fileInputRef.current?.click()} className="hover:bg-green-500/10 p-2 rounded-full transition"><ImageIcon size={20} /></button>
-                  {/* EMOJI PICKER IN HOME POST */}
                   <EmojiButton onSelect={(emoji) => setNewPost(prev => prev + emoji)} />
                 </div>
                 <div className="flex items-center gap-4">
@@ -467,7 +457,6 @@ export default function HomePage() {
             )
           })}
           
-          {/* INFINITE SCROLL LOADER */}
           {hasMore && (
             <div ref={observerTarget} className="p-8 text-center text-gray-500">
               {loadingMore ? "Loading more posts..." : "Scroll for more"}
@@ -541,7 +530,6 @@ export default function HomePage() {
               <div className="w-full">
                 <textarea value={newReply} onChange={e => setNewReply(e.target.value)} placeholder="Post your reply" className="w-full bg-transparent outline-none text-white resize-none" rows={2} />
                 <div className="flex justify-between items-center mt-2">
-                  {/* EMOJI PICKER IN REPLY MODAL */}
                   <EmojiButton onSelect={(emoji) => setNewReply(prev => prev + emoji)} />
                   <button onClick={handleReply} disabled={!newReply.trim() || isReplying} className="bg-green-500 text-black font-bold px-4 py-1.5 rounded-full disabled:opacity-50 flex items-center gap-2">
                     {isReplying ? "Replying..." : <><Send size={16} /> Reply</>}
