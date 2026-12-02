@@ -22,11 +22,7 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
       (entries) => {
         if (entries[0].isIntersecting && !hasViewed.current) {
           hasViewed.current = true;
-          // Increment view count in Supabase
-          supabase.rpc('increment_post_views', { post_id_param: postId }).then(() => {
-            // Wait for Supabase to process, then update UI
-            onViewed();
-          });
+          supabase.rpc('increment_post_views', { post_id_param: postId }).then(onViewed);
         }
       },
       { threshold: 0.5 }
@@ -81,7 +77,6 @@ export default function HomePage() {
   const [notifications, setNotifications] = useState<any[]>([]);
   const unreadCount = notifications.filter(n => !n.is_read).length;
   
-  // Reply Modal State
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [newReply, setNewReply] = useState("");
@@ -90,42 +85,47 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // --- LIVE SUBSCRIPTION ---
+  // --- LIVE SUBSCRIPTION & POLLING ---
   useEffect(() => {
     checkUser(); 
     fetchPosts();
 
+    // 1. Live Updates for new posts, likes, replies
     const channel = supabase.channel('realtime-feed')
-      // Listen for new posts
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
-        setPosts(prev => [payload.new, ...prev]);
-      })
-      // Listen for view updates (this makes the view count tick up live everywhere)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'posts' }, (payload) => {
-        setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       
-      // Listen for new notifications (this makes the popup work instantly)
+      // 2. Popup Notifications
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
         const newNotif = payload.new as any;
-        
         if (newNotif.user_id === userId) {
           fetchNotifications();
           const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
           const actorName = actor?.full_name || "Someone";
-
           if (newNotif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
           if (newNotif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
           if (newNotif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
-          if (newNotif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
         }
       })
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
+    // 3. Polling for Impressions (Like X does)
+    const interval = setInterval(async () => {
+      const { data } = await supabase.from("posts").select("id, views");
+      if (data) {
+        setPosts(prev => prev.map(p => {
+          const dbPost = data.find((d: any) => d.id === p.id);
+          return dbPost ? { ...p, views: dbPost.views } : p;
+        }));
+      }
+    }, 5000); // Updates every 5 seconds
+
+    return () => { 
+      supabase.removeChannel(channel); 
+      clearInterval(interval);
+    };
   }, [replyingTo, userId]); 
 
   const checkUser = async () => {
@@ -156,7 +156,6 @@ export default function HomePage() {
   };
 
   const handlePostViewed = (postId: number) => {
-    // Update local UI to match the database update
     setPosts(prev => prev.map(p => p.id === postId ? { ...p, views: (p.views || 0) + 1 } : p));
   };
 
@@ -218,7 +217,7 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
     
-    // 1. Insert the reply
+    // Insert Reply (The trigger in Step 1 will automatically create the notification!)
     await supabase.from("replies").insert([{ 
       post_id: replyingTo.id, 
       user_id: userId, 
@@ -226,16 +225,6 @@ export default function HomePage() {
       user_name: userProfile.username, 
       avatar_url: userProfile.avatar_url 
     }]);
-
-    // 2. Insert the notification for the post owner
-    if (replyingTo.user_id !== userId) {
-      await supabase.from("notifications").insert([{ 
-        user_id: replyingTo.user_id, 
-        actor_id: userId, 
-        type: 'reply', 
-        post_id: replyingTo.id 
-      }]);
-    }
     
     setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
     setIsReplying(false);
@@ -245,22 +234,13 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     
-    // Instantly update UI for YOU
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, likes: isLikedByMe ? p.likes.filter((l: any) => l.user_id !== userId) : [...p.likes, { user_id: userId }] } : p));
     
     if (isLikedByMe) {
       await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     } else {
+      // The trigger in Step 1 will automatically create the notification!
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
-      // Trigger notification for the post owner
-      if (post.user_id !== userId) {
-        await supabase.from("notifications").insert([{ 
-          user_id: post.user_id, 
-          actor_id: userId, 
-          type: 'like', 
-          post_id: post.id 
-        }]);
-      }
     }
   };
 
@@ -268,22 +248,13 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     
-    // Instantly update UI for YOU
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, reposts: isRepostedByMe ? p.reposts.filter((r: any) => r.user_id !== userId) : [...p.reposts, { user_id: userId }] } : p));
     
     if (isRepostedByMe) {
       await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
     } else { 
+      // The trigger in Step 1 will automatically create the notification!
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
-      // Trigger notification for the post owner
-      if (post.user_id !== userId) {
-        await supabase.from("notifications").insert([{ 
-          user_id: post.user_id, 
-          actor_id: userId, 
-          type: 'repost', 
-          post_id: post.id 
-        }]);
-      }
       toast.success("Reposted!"); 
     }
   };
@@ -310,7 +281,7 @@ export default function HomePage() {
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
     await supabase.from("posts").delete().eq("id", postToDelete);
-    toast.success("Post deleted."); setPostToDelete(null);
+    toast.success("Post deleted."); fetchPosts(); setPostToDelete(null);
   };
 
   const handleMute = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
