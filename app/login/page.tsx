@@ -32,22 +32,44 @@ export default function LoginPage() {
     setErrorMsg("");
     setMessage("");
 
+    // --- FORGOT PASSWORD FLOW (This is the ONLY place email is used) ---
     if (isForgotPassword) {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/auth/reset-password`,
       });
-      if (error) { setErrorMsg(error.message); return; }
-      setMessage("Check your email for the reset link!");
+      if (error) { 
+        setErrorMsg(error.message); 
+        toast.error(error.message);
+        return; 
+      }
+      setMessage("Password reset link sent to your email!");
+      toast.success("Reset link sent!");
       return;
     }
 
+    // --- SIGN UP FLOW ---
     if (isSignUp) {
-      // The database trigger handles the profile creation automatically now.
-      const { data, error } = await supabase.auth.signUp({ 
+      const cleanUsername = username.toLowerCase().trim();
+
+      // 1. Check if username is already taken
+      const { data: existingUser } = await supabase
+        .from("profiles")
+        .select("username")
+        .eq("username", cleanUsername)
+        .single();
+
+      if (existingUser) {
+        setErrorMsg("This username is already taken.");
+        toast.error("This username is already taken.");
+        return;
+      }
+
+      // 2. Create user (Instantly logs in because "Confirm Email" is OFF)
+      const { error } = await supabase.auth.signUp({ 
         email, 
         password,
         options: {
-          data: { username: username.toLowerCase().trim(), full_name: username }
+          data: { username: cleanUsername, full_name: username }
         }
       });
 
@@ -56,22 +78,20 @@ export default function LoginPage() {
         toast.error(error.message);
         return;
       }
-
-      if (data.user && !data.session) {
-        setErrorMsg("Account created, but you need to confirm your email. Please check your inbox.");
-        return;
-      }
       
       toast.success("Account created! Welcome to KOKO.");
       router.push("/"); 
       
     } else {
+      // --- LOGIN FLOW ---
       const { error } = await supabase.auth.signInWithPassword({ email, password });
+      
       if (error) {
         setErrorMsg(error.message);
         toast.error(error.message);
         return;
       }
+      
       toast.success("Welcome back to KOKO!");
       router.push("/"); 
     }
