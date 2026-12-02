@@ -1,11 +1,9 @@
-
-import { Mail } from "lucide-react";
 "use client";
 
 import { useState, useEffect } from "react";
 import { supabase } from "../supabase";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Bookmark, Heart, Repeat } from "lucide-react";
+import { ArrowLeft, Bookmark, Heart, Repeat, Mail } from "lucide-react";
 import Link from "next/link";
 
 export default function BookmarksPage() {
@@ -29,7 +27,7 @@ export default function BookmarksPage() {
 
     if (data) {
       // Flatten the data
-      setBookmarks(data.map(d => d.posts));
+      setBookmarks(data.map((d: any) => d.posts));
     }
     setLoading(false);
   };
@@ -55,7 +53,7 @@ export default function BookmarksPage() {
       {loading ? (
         <div className="p-8 text-center text-gray-500">Loading bookmarks...</div>
       ) : bookmarks.length === 0 ? (
-        <div className="p-8 text-center text-gray-500 flex flex-col items-center">
+        <div className="p-8 text-center text-gray-500 flex flex-col items-center mt-10">
           <Bookmark size={48} className="mb-4 opacity-50" />
           <h2 className="text-2xl font-bold text-white mb-2">Save posts for later</h2>
           <p>Bookmark posts to easily find them again in the future.</p>
