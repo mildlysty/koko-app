@@ -7,7 +7,6 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
 
-// HELPER: Format numbers like X (1,234 -> 1.2K)
 const formatNumber = (num: number) => {
   if (!num) return "";
   if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
@@ -15,11 +14,9 @@ const formatNumber = (num: number) => {
   return num.toString();
 };
 
-// HELPER: Track Views when post enters screen
 const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => void }) => {
   const ref = useRef<HTMLDivElement>(null);
   const hasViewed = useRef(false);
-
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -28,12 +25,11 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
           supabase.rpc('increment_post_views', { post_id_param: postId }).then(onViewed);
         }
       },
-      { threshold: 0.5 } // Trigger when 50% of post is visible
+      { threshold: 0.5 }
     );
     if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
   }, [postId]);
-
   return <div ref={ref} className="absolute inset-0 pointer-events-none -z-10" />;
 };
 
@@ -92,25 +88,14 @@ export default function HomePage() {
 
   useEffect(() => {
     checkUser(); fetchPosts();
-    
-    // SMOOTH REAL-TIME LISTENER
     const channel = supabase.channel('schema-db-changes')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
-        setPosts(prev => [payload.new, ...prev]);
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'posts' }, (payload) => {
-        setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { 
-        fetchPosts(); 
-        if (replyingTo) fetchReplies(replyingTo.id); 
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => fetchNotifications())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookmarks' }, () => checkUser())
       .subscribe();
-      
     return () => { supabase.removeChannel(channel); };
   }, [replyingTo]);
 
@@ -201,7 +186,7 @@ export default function HomePage() {
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
     const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
-    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); }
+    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
     setIsPosting(false);
   };
 
@@ -216,7 +201,8 @@ export default function HomePage() {
     setIsReplying(false);
   };
 
-  const handleLike = async (post: any, isLikedByMe: boolean) => {
+  const handleLike = async (e: React.MouseEvent, post: any, isLikedByMe: boolean) => {
+    e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, likes: isLikedByMe ? p.likes.filter((l: any) => l.user_id !== userId) : [...p.likes, { user_id: userId }] } : p));
     if (isLikedByMe) await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
@@ -226,57 +212,44 @@ export default function HomePage() {
     }
   };
 
-  const handleRepost = async (post: any, isRepostedByMe: boolean) => {
+  const handleRepost = async (e: React.MouseEvent, post: any, isRepostedByMe: boolean) => {
+    e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, reposts: isRepostedByMe ? p.reposts.filter((r: any) => r.user_id !== userId) : [...p.reposts, { user_id: userId }] } : p));
     if (isRepostedByMe) await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
     else { await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); toast.success("Reposted!"); }
   };
 
-  const handleBookmark = async (postId: number, isBookmarked: boolean) => {
+  const handleBookmark = async (e: React.MouseEvent, postId: number, isBookmarked: boolean) => {
+    e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     setBookmarkedPosts(prev => isBookmarked ? prev.filter(id => id !== postId) : [...prev, postId]);
     if (isBookmarked) await supabase.from("bookmarks").delete().match({ post_id: postId, user_id: userId });
-    else {
-      await supabase.from("bookmarks").insert([{ post_id: postId, user_id: userId }]);
-      toast.success("Added to Bookmarks");
-    }
+    else { await supabase.from("bookmarks").insert([{ post_id: postId, user_id: userId }]); toast.success("Added to Bookmarks"); }
   };
 
-  // RICH SHARE FUNCTION
-  const handleShare = async (post: any) => {
+  const handleShare = async (e: React.MouseEvent, post: any) => {
+    e.preventDefault(); e.stopPropagation();
     const url = `${window.location.origin}/post/${post.id}`;
-    const shareData = {
-      title: `${post.user_name} on KOKO`,
-      text: post.content || "Check out this post on KOKO!",
-      url: url,
-    };
-
-    try {
-      if (navigator.share) {
-        await navigator.share(shareData);
-      } else {
-        await navigator.clipboard.writeText(url);
-        toast.success("Link copied to clipboard!");
-      }
-    } catch (err) {
-      console.error("Error sharing:", err);
+    if (navigator.share) {
+      try { await navigator.share({ title: `${post.user_name} on KOKO`, text: post.content || "Check out this post on KOKO!", url }); } catch (err) {}
+    } else {
+      await navigator.clipboard.writeText(url);
+      toast.success("Link copied to clipboard!");
     }
   };
 
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
     await supabase.from("posts").delete().eq("id", postToDelete);
-    toast.success("Post deleted."); 
-    setPosts(prev => prev.filter(p => p.id !== postToDelete)); 
-    setPostToDelete(null);
+    toast.success("Post deleted."); fetchPosts(); setPostToDelete(null);
   };
 
-  const handleMute = async (targetUserId: string) => { if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
-  const handleBlock = async (targetUserId: string) => { if (!userId) return; await supabase.from('blocks').insert([{ user_id: userId, blocked_user_id: targetUserId }]); setBlockedUsers([...blockedUsers, targetUserId]); setActiveMenu(null); toast.success("User blocked."); };
-  const handleReport = async (postId: number) => { if (!userId) return; await supabase.from('reports').insert([{ reporter_id: userId, post_id: postId, reason: "Inappropriate" }]); setActiveMenu(null); toast.success("Post reported."); };
+  const handleMute = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
+  const handleBlock = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('blocks').insert([{ user_id: userId, blocked_user_id: targetUserId }]); setBlockedUsers([...blockedUsers, targetUserId]); setActiveMenu(null); toast.success("User blocked."); };
+  const handleReport = async (e: React.MouseEvent, postId: number) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('reports').insert([{ reporter_id: userId, post_id: postId, reason: "Inappropriate" }]); setActiveMenu(null); toast.success("Post reported."); };
 
-  const openReplyModal = async (post: any) => { setReplyingTo(post); fetchReplies(post.id); };
+  const openReplyModal = async (e: React.MouseEvent, post: any) => { e.preventDefault(); e.stopPropagation(); setReplyingTo(post); fetchReplies(post.id); };
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
 
   const formatTime = (dateString: string) => {
@@ -357,38 +330,49 @@ export default function HomePage() {
           </div>
 
           {/* Feed Posts */}
-          {loading ? <div className="p-8 text-center text-gray-500">Loading...</div> : posts.filter(post => !mutedUsers.includes(post.user_id) && !blockedUsers.includes(post.user_id)).map((post) => {
+          {loading ? (
+            <div>
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="p-4 border-b border-gray-800 flex gap-3">
+                  <div className="w-10 h-10 rounded-full skeleton-pulse flex-shrink-0"></div>
+                  <div className="w-full space-y-3">
+                    <div className="h-4 w-1/3 rounded skeleton-pulse"></div>
+                    <div className="h-4 w-3/4 rounded skeleton-pulse"></div>
+                    <div className="h-4 w-1/2 rounded skeleton-pulse"></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : posts.filter(post => !mutedUsers.includes(post.user_id) && !blockedUsers.includes(post.user_id)).map((post) => {
             const isLikedByMe = post.likes?.some((like: any) => like.user_id === userId);
             const isRepostedByMe = post.reposts?.some((r: any) => r.user_id === userId);
             const isBookmarked = bookmarkedPosts.includes(post.id);
             const url = extractUrl(post.content);
 
             return (
-              <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative">
-                
-                {/* INVISIBLE VIEW TRACKER */}
+              <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative cursor-pointer block">
                 <ViewTracker postId={post.id} onViewed={() => handlePostViewed(post.id)} />
 
-                <Link href={`/profile/${post.user_name}`} className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
+                <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
                   <img src={post.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
-                </Link>
+                </div>
                 <div className="w-full">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1">
-                      <Link href={`/profile/${post.user_name}`} className="font-bold hover:underline text-white">{post.user_name}</Link>
+                      <span className="font-bold hover:underline text-white">{post.user_name}</span>
                       <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {formatTime(post.created_at)}</span>
                     </div>
                     <div className="relative">
-                      <button onClick={(e) => { e.stopPropagation(); setActiveMenu(activeMenu === post.id ? null : post.id); }} className="text-gray-500 hover:text-green-500 transition p-1 rounded-full hover:bg-green-500/10"><MoreHorizontal size={18} /></button>
+                      <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); setActiveMenu(activeMenu === post.id ? null : post.id); }} className="text-gray-500 hover:text-green-500 transition p-1 rounded-full hover:bg-green-500/10"><MoreHorizontal size={18} /></button>
                       {activeMenu === post.id && (
-                        <div className="absolute right-0 top-8 w-48 bg-black border border-gray-800 rounded-xl shadow-2xl z-50 py-1">
+                        <div className="absolute right-0 top-8 w-48 bg-black border border-gray-800 rounded-xl shadow-2xl z-50 py-1" onClick={e => e.stopPropagation()}>
                           {post.user_id === userId ? (
-                            <button onClick={() => { setPostToDelete(post.id); setActiveMenu(null); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><Trash2 size={18} /> Delete Post</button>
+                            <button onClick={(e) => { e.preventDefault(); setPostToDelete(post.id); setActiveMenu(null); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><Trash2 size={18} /> Delete Post</button>
                           ) : (
                             <>
-                              <button onClick={() => handleMute(post.user_id)} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3"><VolumeX size={18} /> Mute</button>
-                              <button onClick={() => handleBlock(post.user_id)} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><ShieldAlert size={18} /> Block</button>
-                              <button onClick={() => handleReport(post.id)} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><Flag size={18} /> Report</button>
+                              <button onClick={(e) => handleMute(e, post.user_id)} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3"><VolumeX size={18} /> Mute</button>
+                              <button onClick={(e) => handleBlock(e, post.user_id)} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><ShieldAlert size={18} /> Block</button>
+                              <button onClick={(e) => handleReport(e, post.id)} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><Flag size={18} /> Report</button>
                             </>
                           )}
                         </div>
@@ -398,26 +382,26 @@ export default function HomePage() {
 
                   {post.content && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap text-white">{post.content}</p>}
                   
-                  {url && !post.image_url && <LinkPreview url={url} />}
+                  {url && !post.image_url && <div onClick={e => e.stopPropagation()}><LinkPreview url={url} /></div>}
                   {post.image_url && (
-                    <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800 cursor-pointer" onClick={() => setLightboxImage(post.image_url)}>
+                    <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800 cursor-pointer" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLightboxImage(post.image_url); }}>
                       <img src={post.image_url} alt="Post" className="w-full object-cover hover:opacity-95 transition" />
                     </div>
                   )}
                   
                   <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
-                    <button onClick={() => openReplyModal(post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.[0]?.count || ""}</span></button>
-                    <button onClick={() => handleRepost(post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div><span>{post.reposts?.length || ""}</span></button>
-                    <button onClick={() => handleLike(post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div><span>{formatNumber(post.likes?.length || 0)}</span></button>
+                    <button onClick={(e) => openReplyModal(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.[0]?.count || ""}</span></button>
+                    <button onClick={(e) => handleRepost(e, post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div><span>{post.reposts?.length || ""}</span></button>
+                    <button onClick={(e) => handleLike(e, post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div><span>{formatNumber(post.likes?.length || 0)}</span></button>
                     <button className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><BarChart2 size={18}/></div><span>{formatNumber(post.views || 0)}</span></button>
                     
                     <div className="flex gap-2">
-                      <button onClick={() => handleBookmark(post.id, isBookmarked)} className={`transition flex items-center gap-1 text-sm group ${isBookmarked ? "text-green-500" : "hover:text-green-500"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Bookmark size={18} fill={isBookmarked ? "currentColor" : "none"}/></div></button>
-                      <button onClick={() => handleShare(post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Share size={18}/></div></button>
+                      <button onClick={(e) => handleBookmark(e, post.id, isBookmarked)} className={`transition flex items-center gap-1 text-sm group ${isBookmarked ? "text-green-500" : "hover:text-green-500"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Bookmark size={18} fill={isBookmarked ? "currentColor" : "none"}/></div></button>
+                      <button onClick={(e) => handleShare(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Share size={18}/></div></button>
                     </div>
                   </div>
                 </div>
-              </div>
+              </Link>
             )
           })}
         </main>
