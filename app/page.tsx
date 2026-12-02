@@ -85,38 +85,45 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // --- LIVE SUBSCRIPTION & POLLING ---
+  // --- LIVE SUBSCRIPTION ---
   useEffect(() => {
     checkUser(); 
     fetchPosts();
 
     const channel = supabase.channel('realtime-feed')
+      // Listen to ALL changes on posts (for Impressions)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        console.log("REALTIME POST:", payload);
-        fetchPosts();
+        if (payload.eventType === 'INSERT') {
+          setPosts(prev => [payload.new, ...prev]);
+        } else if (payload.eventType === 'UPDATE') {
+          // THIS UPDATES THE IMPRESSION LIVE WITHOUT REFRESHING
+          setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
+        }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       
+      // THIS IS THE X-STYLE POPUP NOTIFICATION
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
         const newNotif = payload.new as any;
+        
+        // If the notification is for YOU, show a popup instantly
         if (newNotif.user_id === userId) {
           fetchNotifications();
+          
           const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
           const actorName = actor?.full_name || "Someone";
+
           if (newNotif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
           if (newNotif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
           if (newNotif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
           if (newNotif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
         }
       })
-      .subscribe((status) => {
-        // THIS WILL TELL US IF SUPABASE IS CONNECTED
-        console.log("REALTIME STATUS:", status);
-      });
+      .subscribe();
 
-    // Poll for impressions every 5 seconds (Fallback)
+    // Keep polling every 5 seconds just in case the realtime drops
     const interval = setInterval(async () => {
       const { data } = await supabase.from("posts").select("id, views");
       if (data) {
@@ -219,15 +226,19 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
     
-    await supabase.from("replies").insert([{ 
+    // Insert Reply
+    const { error } = await supabase.from("replies").insert([{ 
       post_id: replyingTo.id, 
       user_id: userId, 
       content: newReply, 
       user_name: userProfile.username, 
       avatar_url: userProfile.avatar_url 
     }]);
-    
-    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
+
+    // The Database Trigger will handle the notification automatically
+    if (!error) {
+      setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts();
+    }
     setIsReplying(false);
   };
 
@@ -240,6 +251,7 @@ export default function HomePage() {
     if (isLikedByMe) {
       await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     } else {
+      // The Database Trigger will handle the notification automatically
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
     }
   };
@@ -253,6 +265,7 @@ export default function HomePage() {
     if (isRepostedByMe) {
       await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
     } else { 
+      // The Database Trigger will handle the notification automatically
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
       toast.success("Reposted!"); 
     }
