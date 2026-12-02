@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect, Suspense } from "react";
-import { supabase } from "../../supabase"; // <-- FIXED IMPORT
+import { supabase } from "../../supabase"; 
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, UserPlus, UserCheck } from "lucide-react";
+import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon } from "lucide-react";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
 
@@ -49,7 +49,12 @@ function ProfileContent() {
 
     // Check if I follow this user
     if (session && session.user.id !== profileData.id) {
-      const { data: followData } = await supabase.from("follows").match({ follower_id: session.user.id, following_id: profileData.id }).single();
+      const { data: followData } = await supabase
+        .from("follows")
+        .select("*")
+        .eq("follower_id", session.user.id)
+        .eq("following_id", profileData.id)
+        .single();
       setIsFollowing(!!followData);
     }
 
