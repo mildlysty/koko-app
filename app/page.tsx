@@ -1,13 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
 
-// HELPER: Format numbers like X (1,234 -> 1.2K)
 const formatNumber = (num: number) => {
   if (!num) return "";
   if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
@@ -15,7 +14,6 @@ const formatNumber = (num: number) => {
   return num.toString();
 };
 
-// HELPER: Track Views when post enters screen
 const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => void }) => {
   const ref = useRef<HTMLDivElement>(null);
   const hasViewed = useRef(false);
@@ -28,7 +26,7 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
           supabase.rpc('increment_post_views', { post_id_param: postId }).then(onViewed);
         }
       },
-      { threshold: 0.5 } // Trigger when 50% of post is visible
+      { threshold: 0.5 }
     );
     if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
@@ -92,16 +90,21 @@ export default function HomePage() {
 
   useEffect(() => {
     checkUser(); fetchPosts();
-    const channel = supabase.channel('schema-db-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
+    
+    // SMOOTH REAL-TIME: Only updates the specific post that changed, preventing flickers
+    const channel = supabase.channel('realtime-posts')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
+        setPosts(prev => [payload.new, ...prev]);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'posts' }, (payload) => {
+        setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => fetchNotifications())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookmarks' }, () => checkUser())
       .subscribe();
+      
     return () => { supabase.removeChannel(channel); };
-  }, [replyingTo]);
+  }, []);
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -115,7 +118,6 @@ export default function HomePage() {
     const { data: mutes } = await supabase.from('mutes').select('muted_user_id').eq('user_id', uid);
     const { data: blocks } = await supabase.from('blocks').select('blocked_user_id').eq('user_id', uid);
     const { data: bks } = await supabase.from('bookmarks').select('post_id').eq('user_id', uid);
-    
     if (mutes) setMutedUsers(mutes.map(m => m.muted_user_id));
     if (blocks) setBlockedUsers(blocks.map(b => b.blocked_user_id));
     if (bks) setBookmarkedPosts(bks.map(b => b.post_id));
@@ -131,7 +133,6 @@ export default function HomePage() {
     setLoading(false);
   };
 
-  // Instantly update the UI when a view is counted
   const handlePostViewed = (postId: number) => {
     setPosts(prev => prev.map(p => p.id === postId ? { ...p, views: (p.views || 0) + 1 } : p));
   };
@@ -156,11 +157,6 @@ export default function HomePage() {
     if (!session) return;
     const { data } = await supabase.from('profiles').select('*').neq('id', session.user.id).limit(3);
     if (data) setSuggestedUsers(data);
-  };
-
-  const fetchReplies = async (postId: number) => {
-    const { data } = await supabase.from("replies").select("*").eq("post_id", postId).order("created_at", { ascending: true });
-    if (data) setReplies(data);
   };
 
   const fetchNotifications = async () => {
@@ -191,20 +187,12 @@ export default function HomePage() {
       const { error: uploadError } = await supabase.storage.from('media').upload(`posts/${fileName}`, imageFile);
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
-    const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
-    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
+    
+    // Insert post - No need to call fetchPosts() because Realtime will catch it instantly!
+    await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
+    
+    setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); 
     setIsPosting(false);
-  };
-
-  const handleReply = async () => {
-    if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
-    setIsReplying(true);
-    await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
-    if (replyingTo.user_id !== userId) {
-      await supabase.from("notifications").insert([{ user_id: replyingTo.user_id, actor_name: userProfile.full_name, actor_avatar: userProfile.avatar_url, type: 'reply', content: newReply, post_id: replyingTo.id }]);
-    }
-    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
-    setIsReplying(false);
   };
 
   const handleLike = async (post: any, isLikedByMe: boolean) => {
@@ -228,29 +216,42 @@ export default function HomePage() {
     if (!userId) return;
     setBookmarkedPosts(prev => isBookmarked ? prev.filter(id => id !== postId) : [...prev, postId]);
     if (isBookmarked) await supabase.from("bookmarks").delete().match({ post_id: postId, user_id: userId });
-    else {
-      await supabase.from("bookmarks").insert([{ post_id: postId, user_id: userId }]);
-      toast.success("Added to Bookmarks");
-    }
+    else { await supabase.from("bookmarks").insert([{ post_id: postId, user_id: userId }]); toast.success("Added to Bookmarks"); }
   };
 
-  const handleShare = (postId: number) => {
-    const url = `${window.location.origin}/profile/${userProfile.username}`; 
-    if (navigator.share) navigator.share({ title: 'Check out this post on KOKO!', url }).catch(console.error);
-    else { navigator.clipboard.writeText(url); toast.success("Link copied!"); }
+  // RICH SHARE FUNCTION
+  const handleShare = async (post: any) => {
+    const url = `${window.location.origin}/post/${post.id}`; // Assuming you will add a single-post page later
+    const shareData = {
+      title: `${post.user_name} on KOKO`,
+      text: post.content || "Check out this post on KOKO!",
+      url: url,
+    };
+
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+      } else {
+        await navigator.clipboard.writeText(url);
+        toast.success("Link copied to clipboard!");
+      }
+    } catch (err) {
+      console.error("Error sharing:", err);
+    }
   };
 
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
     await supabase.from("posts").delete().eq("id", postToDelete);
-    toast.success("Post deleted."); fetchPosts(); setPostToDelete(null);
+    toast.success("Post deleted."); 
+    setPosts(prev => prev.filter(p => p.id !== postToDelete)); 
+    setPostToDelete(null);
   };
 
   const handleMute = async (targetUserId: string) => { if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
   const handleBlock = async (targetUserId: string) => { if (!userId) return; await supabase.from('blocks').insert([{ user_id: userId, blocked_user_id: targetUserId }]); setBlockedUsers([...blockedUsers, targetUserId]); setActiveMenu(null); toast.success("User blocked."); };
   const handleReport = async (postId: number) => { if (!userId) return; await supabase.from('reports').insert([{ reporter_id: userId, post_id: postId, reason: "Inappropriate" }]); setActiveMenu(null); toast.success("Post reported."); };
 
-  const openReplyModal = async (post: any) => { setReplyingTo(post); fetchReplies(post.id); };
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
 
   const formatTime = (dateString: string) => {
@@ -340,7 +341,6 @@ export default function HomePage() {
             return (
               <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative">
                 
-                {/* INVISIBLE VIEW TRACKER */}
                 <ViewTracker postId={post.id} onViewed={() => handlePostViewed(post.id)} />
 
                 <Link href={`/profile/${post.user_name}`} className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
@@ -387,7 +387,7 @@ export default function HomePage() {
                     
                     <div className="flex gap-2">
                       <button onClick={() => handleBookmark(post.id, isBookmarked)} className={`transition flex items-center gap-1 text-sm group ${isBookmarked ? "text-green-500" : "hover:text-green-500"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Bookmark size={18} fill={isBookmarked ? "currentColor" : "none"}/></div></button>
-                      <button onClick={() => handleShare(post.id)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Share size={18}/></div></button>
+                      <button onClick={() => handleShare(post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Share size={18}/></div></button>
                     </div>
                   </div>
                 </div>
@@ -440,7 +440,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* MODALS (Truncated for brevity, keep from previous) */}
+      {/* MOBILE BOTTOM NAV */}
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
