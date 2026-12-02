@@ -5,6 +5,7 @@ import { supabase } from "../supabase";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Send, Search, ArrowLeft, CheckCheck } from "lucide-react";
 import Link from "next/link";
+import { toast, Toaster } from "sonner"; // <-- Added Toast import here
 
 function MessagesContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -190,9 +191,9 @@ function MessagesContent() {
       content: content 
     }]);
 
-       if (error) {
+    if (error) {
       console.error("Supabase Insert Error:", error);
-      toast.error(`Failed to send: ${error.message}`); // Make sure to import { toast } from "sonner" at the top!
+      toast.error(`Failed to send: ${error.message}`); // <-- Clean toast instead of alert
     }
   };
 
@@ -205,6 +206,7 @@ function MessagesContent() {
 
   return (
     <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full bg-black">
+      <Toaster position="bottom-left" richColors />
       {/* LEFT SIDEBAR: CHAT LIST */}
       <div className={`w-full md:w-[380px] border-r border-gray-800 flex-shrink-0 flex flex-col ${selectedUser ? 'hidden md:flex' : 'flex'}`}>
         <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4">
