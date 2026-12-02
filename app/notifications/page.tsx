@@ -109,7 +109,14 @@ export default function NotificationsPage() {
             <Link href="/explore" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Search size={26} /> <span className="hidden lg:block">Explore</span></Link>
             
             <Link href="/notifications" className="p-3 bg-gray-900 text-green-500 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 w-fit lg:w-full transition">
-              <div className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-5 h-5 flex items-center justify-center rounded-full">{unreadCount}</span>}</div>
+              <div className="relative">
+                <Bell size={26} />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-green-500 text-black text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full min-w-[20px]">
+                    {unreadCount > 20 ? '20+' : unreadCount}
+                  </span>
+                )}
+              </div>
               <span className="hidden lg:block">Notifications</span>
             </Link>
 

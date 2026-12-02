@@ -188,21 +188,14 @@ export default function HomePage() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
     
-    // SIMPLIFIED QUERY FOR DEBUGGING
     const { data, error } = await supabase
       .from("notifications")
       .select("*")
       .eq("user_id", session.user.id)
       .order("created_at", { ascending: false });
 
-    if (error) {
-      console.error("Error fetching notifications:", error);
-    }
-    
-    if (data) {
-      console.log("Fetched notifications:", data);
-      setNotifications(data);
-    }
+    if (error) console.error("Error fetching notifications:", error);
+    if (data) setNotifications(data);
   };
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -310,17 +303,26 @@ export default function HomePage() {
               <Link href="/" className="p-3 bg-gray-900 text-green-500 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 w-fit lg:w-full transition"><HomeIcon size={26} /> <span className="hidden lg:block">Home</span></Link>
               <Link href="/explore" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Search size={26} /> <span className="hidden lg:block">Explore</span></Link>
               
+              {/* DESKTOP NOTIFICATIONS BADGE */}
               <Link href="/notifications" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
-                <div className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-5 h-5 flex items-center justify-center rounded-full">{unreadCount}</span>}</div>
+                <div className="relative">
+                  <Bell size={26} />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 bg-green-500 text-black text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full min-w-[20px]">
+                      {unreadCount > 20 ? '20+' : unreadCount}
+                    </span>
+                  )}
+                </div>
                 <span className="hidden lg:block">Notifications</span>
               </Link>
 
+              {/* DESKTOP MESSAGES BADGE */}
               <Link href="/messages" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative">
                   <Mail size={26} />
                   {unreadMessages > 0 && (
-                    <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[11px] font-bold w-5 h-5 flex items-center justify-center rounded-full border-2 border-black">
-                      {unreadMessages > 9 ? '9+' : unreadMessages}
+                    <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full border-2 border-black min-w-[20px]">
+                      {unreadMessages > 20 ? '20+' : unreadMessages}
                     </span>
                   )}
                 </div>
@@ -534,8 +536,27 @@ export default function HomePage() {
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
-        <Link href="/notifications" className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-4 h-4 flex items-center justify-center rounded-full">{unreadCount}</span>}</Link>
-        <Link href="/messages" className="relative"><Mail size={26} className="hover:text-white transition" />{unreadMessages > 0 && <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[11px] font-bold w-4 h-4 flex items-center justify-center rounded-full border-2 border-black">{unreadMessages}</span>}</Link>
+        
+        {/* MOBILE NOTIFICATIONS BADGE */}
+        <Link href="/notifications" className="relative">
+          <Bell size={26} />
+          {unreadCount > 0 && (
+            <span className="absolute -top-1 -right-2 bg-green-500 text-black text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full min-w-[20px]">
+              {unreadCount > 20 ? '20+' : unreadCount}
+            </span>
+          )}
+        </Link>
+
+        {/* MOBILE MESSAGES BADGE */}
+        <Link href="/messages" className="relative">
+          <Mail size={26} className="hover:text-white transition" />
+          {unreadMessages > 0 && (
+            <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full border-2 border-black min-w-[20px]">
+              {unreadMessages > 20 ? '20+' : unreadMessages}
+            </span>
+          )}
+        </Link>
+        
         {userProfile && <Link href={`/profile/${userProfile.username}`}><User size={26} className="hover:text-white transition" /></Link>}
       </nav>
     </>
