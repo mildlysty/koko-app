@@ -22,7 +22,11 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
       (entries) => {
         if (entries[0].isIntersecting && !hasViewed.current) {
           hasViewed.current = true;
-          supabase.rpc('increment_post_views', { post_id_param: postId }).then(onViewed);
+          // Increment view count in Supabase
+          supabase.rpc('increment_post_views', { post_id_param: postId }).then(() => {
+            // Wait for Supabase to process, then update UI
+            onViewed();
+          });
         }
       },
       { threshold: 0.5 }
@@ -77,6 +81,7 @@ export default function HomePage() {
   const [notifications, setNotifications] = useState<any[]>([]);
   const unreadCount = notifications.filter(n => !n.is_read).length;
   
+  // Reply Modal State
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [newReply, setNewReply] = useState("");
@@ -90,30 +95,25 @@ export default function HomePage() {
     checkUser(); 
     fetchPosts();
 
-    // The real magic: Listen to EVERYTHING
     const channel = supabase.channel('realtime-feed')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        if (payload.eventType === 'INSERT') {
-          setPosts(prev => [payload.new, ...prev]);
-        } else if (payload.eventType === 'UPDATE') {
-          // This makes impressions tick up LIVE
-          setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
-        } else if (payload.eventType === 'DELETE') {
-          setPosts(prev => prev.filter(p => p.id !== payload.old.id));
-        }
+      // Listen for new posts
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
+        setPosts(prev => [payload.new, ...prev]);
+      })
+      // Listen for view updates (this makes the view count tick up live everywhere)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'posts' }, (payload) => {
+        setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       
-      // THIS IS THE POPUP NOTIFICATION
+      // Listen for new notifications (this makes the popup work instantly)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
         const newNotif = payload.new as any;
         
-        // If the notification is for YOU, show a popup instantly
         if (newNotif.user_id === userId) {
           fetchNotifications();
-          
           const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
           const actorName = actor?.full_name || "Someone";
 
@@ -156,7 +156,7 @@ export default function HomePage() {
   };
 
   const handlePostViewed = (postId: number) => {
-    // This updates the view count on YOUR screen instantly when it loads
+    // Update local UI to match the database update
     setPosts(prev => prev.map(p => p.id === postId ? { ...p, views: (p.views || 0) + 1 } : p));
   };
 
@@ -210,7 +210,7 @@ export default function HomePage() {
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
     const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
-    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); }
+    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
     setIsPosting(false);
   };
 
@@ -227,7 +227,7 @@ export default function HomePage() {
       avatar_url: userProfile.avatar_url 
     }]);
 
-    // 2. Trigger notification
+    // 2. Insert the notification for the post owner
     if (replyingTo.user_id !== userId) {
       await supabase.from("notifications").insert([{ 
         user_id: replyingTo.user_id, 
@@ -268,12 +268,14 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     
+    // Instantly update UI for YOU
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, reposts: isRepostedByMe ? p.reposts.filter((r: any) => r.user_id !== userId) : [...p.reposts, { user_id: userId }] } : p));
     
     if (isRepostedByMe) {
       await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
     } else { 
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
+      // Trigger notification for the post owner
       if (post.user_id !== userId) {
         await supabase.from("notifications").insert([{ 
           user_id: post.user_id, 
@@ -315,7 +317,13 @@ export default function HomePage() {
   const handleBlock = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('blocks').insert([{ user_id: userId, blocked_user_id: targetUserId }]); setBlockedUsers([...blockedUsers, targetUserId]); setActiveMenu(null); toast.success("User blocked."); };
   const handleReport = async (e: React.MouseEvent, postId: number) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('reports').insert([{ reporter_id: userId, post_id: postId, reason: "Inappropriate" }]); setActiveMenu(null); toast.success("Post reported."); };
 
-  const openReplyModal = async (e: React.MouseEvent, post: any) => { e.preventDefault(); e.stopPropagation(); setReplyingTo(post); fetchReplies(post.id); };
+  const openReplyModal = async (e: React.MouseEvent, post: any) => { 
+    e.preventDefault(); 
+    e.stopPropagation(); 
+    setReplyingTo(post); 
+    fetchReplies(post.id); 
+  };
+  
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
 
   const formatTime = (dateString: string) => {
@@ -515,6 +523,51 @@ export default function HomePage() {
         <div className="fixed inset-0 bg-black/95 z-[200] flex items-center justify-center p-4" onClick={() => setLightboxImage(null)}>
           <button className="absolute top-4 right-4 text-white hover:bg-gray-800 p-2 rounded-full transition"><X size={24} /></button>
           <img src={lightboxImage} alt="Full screen" className="max-w-full max-h-full object-contain" />
+        </div>
+      )}
+
+      {/* REPLY MODAL */}
+      {replyingTo && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4" onClick={() => setReplyingTo(null)}>
+          <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-xl p-4" onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold text-white">Reply</h3>
+              <button onClick={() => setReplyingTo(null)} className="text-gray-500 hover:text-white"><X size={20} /></button>
+            </div>
+            
+            <div className="flex gap-3 mb-4">
+              <img src={replyingTo.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
+              <div>
+                <p className="font-bold text-white text-sm">{replyingTo.user_name}</p>
+                <p className="text-gray-400 text-sm">{replyingTo.content}</p>
+              </div>
+            </div>
+
+            <div className="flex gap-3 border-t border-gray-800 pt-4">
+              <img src={userProfile?.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
+              <div className="w-full">
+                <textarea value={newReply} onChange={e => setNewReply(e.target.value)} placeholder="Post your reply" className="w-full bg-transparent outline-none text-white resize-none" rows={2} />
+                <div className="flex justify-end mt-2">
+                  <button onClick={handleReply} disabled={!newReply.trim() || isReplying} className="bg-green-500 text-black font-bold px-4 py-1.5 rounded-full disabled:opacity-50 flex items-center gap-2">
+                    {isReplying ? "Replying..." : <><Send size={16} /> Reply</>}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Existing Replies List */}
+            <div className="mt-4 max-h-60 overflow-y-auto border-t border-gray-800 pt-4 space-y-3">
+              {replies.map(reply => (
+                <div key={reply.id} className="flex gap-3">
+                  <img src={reply.avatar_url || "/logo.png"} className="w-8 h-8 rounded-full" />
+                  <div>
+                    <p className="font-bold text-white text-sm">{reply.user_name}</p>
+                    <p className="text-gray-300 text-sm">{reply.content}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
