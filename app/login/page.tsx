@@ -13,7 +13,6 @@ export default function LoginPage() {
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [message, setMessage] = useState("");
-  const [showResend, setShowResend] = useState(false); // New state for resend button
   const [petals, setPetals] = useState<any[]>([]);
   const router = useRouter();
 
@@ -32,8 +31,8 @@ export default function LoginPage() {
     e.preventDefault();
     setErrorMsg("");
     setMessage("");
-    setShowResend(false);
 
+    // --- FORGOT PASSWORD FLOW ---
     if (isForgotPassword) {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/auth/reset-password`,
@@ -48,9 +47,11 @@ export default function LoginPage() {
       return;
     }
 
+    // --- SIGN UP FLOW ---
     if (isSignUp) {
       const cleanUsername = username.toLowerCase().trim();
 
+      // 1. Check if username is already taken
       const { data: existingUser } = await supabase
         .from("profiles")
         .select("username")
@@ -63,54 +64,54 @@ export default function LoginPage() {
         return;
       }
 
-      const { error } = await supabase.auth.signUp({ 
+      // 2. Create Auth User
+      const { data: authData, error: authError } = await supabase.auth.signUp({ 
         email, 
         password,
         options: {
-          data: { username: cleanUsername, full_name: username }
+          data: { username: cleanUsername, full_name: cleanUsername }
         }
       });
 
-      if (error) {
-        setErrorMsg(error.message);
-        toast.error(error.message);
+      if (authError) {
+        setErrorMsg(authError.message);
+        toast.error(authError.message);
         return;
       }
       
-      toast.success("Account created! Please check your email to confirm.");
-      setIsSignUp(false);
-      setPassword(""); 
+      // 3. Create Profile Row in database
+      if (authData.user) {
+        const { error: profileError } = await supabase.from("profiles").insert([
+          {
+            id: authData.user.id,
+            username: cleanUsername,
+            full_name: cleanUsername,
+            avatar_url: "", 
+          },
+        ]);
+
+        if (profileError) {
+           setErrorMsg(profileError.message);
+           toast.error(profileError.message);
+           return;
+        }
+      }
+      
+      toast.success("Account created! Logging you in...");
+      router.push("/"); 
+      
     } else {
+      // --- LOGIN FLOW ---
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       
       if (error) {
         setErrorMsg(error.message);
-        
-        // If the error is "Email not confirmed", show the resend button
-        if (error.message.includes("Email not confirmed")) {
-          setShowResend(true);
-        }
-        
         toast.error(error.message);
         return;
       }
       
       toast.success("Welcome back to KOKO!");
       router.push("/"); 
-    }
-  };
-
-  const resendConfirmation = async () => {
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
-      email: email,
-    });
-
-    if (error) {
-      toast.error("Failed to resend: " + error.message);
-    } else {
-      toast.success("Confirmation email resent! Check your inbox.");
-      setShowResend(false);
     }
   };
 
@@ -172,11 +173,6 @@ export default function LoginPage() {
           {errorMsg && (
             <div className="text-red-600 text-sm mb-4 text-center bg-red-500/10 border border-red-500/20 p-3 rounded-xl backdrop-blur-md font-medium flex flex-col items-center gap-2">
               <span>{errorMsg}</span>
-              {showResend && (
-                <button onClick={resendConfirmation} className="mt-2 bg-red-500 text-white px-4 py-1.5 rounded-full font-bold hover:bg-red-600 transition">
-                  Resend Confirmation Email
-                </button>
-              )}
             </div>
           )}
           
@@ -210,11 +206,11 @@ export default function LoginPage() {
 
           <div className="mt-8 text-center space-y-4">
             {!isForgotPassword && (
-              <p className="text-gray-700 text-sm cursor-pointer hover:text-green-700 font-medium transition-colors" onClick={() => { setIsSignUp(!isSignUp); setErrorMsg(""); setShowResend(false); }}>
+              <p className="text-gray-700 text-sm cursor-pointer hover:text-green-700 font-medium transition-colors" onClick={() => { setIsSignUp(!isSignUp); setErrorMsg(""); setMessage(""); }}>
                 {isSignUp ? "Already have an account? Log in" : "Don't have an account? Sign up"}
               </p>
             )}
-            <p className="text-gray-500 text-sm cursor-pointer hover:text-green-700 font-medium transition-colors" onClick={() => { setIsForgotPassword(!isForgotPassword); setIsSignUp(false); setErrorMsg(""); setMessage(""); setShowResend(false); }}>
+            <p className="text-gray-500 text-sm cursor-pointer hover:text-green-700 font-medium transition-colors" onClick={() => { setIsForgotPassword(!isForgotPassword); setIsSignUp(false); setErrorMsg(""); setMessage(""); }}>
               {isForgotPassword ? "Back to login" : "Forgot your password?"}
             </p>
           </div>
