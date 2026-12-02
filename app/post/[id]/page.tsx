@@ -7,7 +7,7 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// THE MAGIC FIX: Tells Next.js 16 to bypass static generation for this route
+// Tell Next.js 16 to bypass static generation for this route
 export const instant = false;
 
 async function getPost(id: string) {
@@ -25,6 +25,7 @@ async function getPost(id: string) {
   return data;
 }
 
+// THIS CREATES THE RICH X-STYLE PREVIEW
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const resolvedParams = await params;
   const post = await getPost(resolvedParams.id);
@@ -34,7 +35,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   }
 
   const title = `${post.user_name} on KOKO`;
-  const description = post.content || "Check out this post on KOKO!";
+  const rawDescription = post.content || "Check out this post on KOKO!";
+  const description = `${rawDescription} - Read more and join the conversation on KOKO, the new live social feed app.`;
   const imageUrl = post.image_url || "https://koko-app-alpha.vercel.app/logo.png";
 
   return {
@@ -43,17 +45,21 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     openGraph: {
       title: title,
       description: description,
-      images: [{ url: imageUrl, width: 1200, height: 630 }],
+      images: [{ url: imageUrl }],
+      siteName: "KOKO",
+      type: "article",
     },
     twitter: {
-      card: "summary_large_image",
+      card: "summary", 
       title: title,
       description: description,
       images: [imageUrl],
+      creator: `@${post.user_name.toLowerCase()}`,
     },
   };
 }
 
+// THIS DISPLAYS THE ACTUAL POST
 async function PostContent({ id }: { id: string }) {
   const post = await getPost(id);
 
@@ -85,6 +91,7 @@ async function PostContent({ id }: { id: string }) {
         <div className="mt-4 text-gray-500 text-sm border-b border-gray-800 pb-4">
           {new Date(post.created_at).toLocaleString()} · <span className="text-white font-bold">{post.views || 0}</span> Views
         </div>
+        
         <div className="mt-4 flex justify-center">
            <Link href="/" className="bg-green-500 text-black font-bold px-6 py-2 rounded-full hover:bg-green-400 transition">
              Open in KOKO App
