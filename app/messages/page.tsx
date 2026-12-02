@@ -15,6 +15,11 @@ function MessagesContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [latestMessages, setLatestMessages] = useState<{[key: string]: any}>({});
   
+  // Typing & Presence State
+  const [isTyping, setIsTyping] = useState(false);
+  const [isOnline, setIsOnline] = useState(false);
+  const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
   const router = useRouter();
   const searchParams = useSearchParams();
   const targetUsername = searchParams.get('user');
@@ -64,6 +69,42 @@ function MessagesContent() {
       .subscribe();
     return () => { supabase.removeChannel(readChannel); };
   }, [selectedUser, currentUser]);
+
+  // PRESENCE & TYPING INDICATORS
+  useEffect(() => {
+    if (!currentUser || !selectedUser) return;
+
+    // Create a unique channel for this specific conversation
+    const chatRoom = supabase.channel(`chat_room_${selectedUser.id}`, {
+      config: { presence: { key: currentUser.id } }
+    });
+
+    chatRoom
+      // Listen for typing events
+      .on('broadcast', { event: 'typing' }, (payload) => {
+        if (payload.payload.userId === selectedUser.id) setIsTyping(true);
+      })
+      .on('broadcast', { event: 'stop_typing' }, (payload) => {
+        if (payload.payload.userId === selectedUser.id) setIsTyping(false);
+      })
+      // Listen for presence (online status)
+      .on('presence', { event: 'sync' }, () => {
+        const state = chatRoom.presenceState();
+        const userIsOnline = Object.keys(state).includes(selectedUser.id);
+        setIsOnline(userIsOnline);
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await chatRoom.track({ online_at: new Date().toISOString() });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(chatRoom);
+      setIsTyping(false);
+      setIsOnline(false);
+    };
+  }, [currentUser, selectedUser]);
 
   const init = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -118,12 +159,41 @@ function MessagesContent() {
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
   };
 
+  // TYPING LOGIC
+  const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setNewMessage(e.target.value);
+    if (!selectedUser || !currentUser) return;
+
+    const chatRoom = supabase.channel(`chat_room_${selectedUser.id}`);
+    chatRoom.send({ type: 'broadcast', event: 'typing', payload: { userId: currentUser.id } });
+
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    
+    typingTimeoutRef.current = setTimeout(() => {
+      chatRoom.send({ type: 'broadcast', event: 'stop_typing', payload: { userId: currentUser.id } });
+    }, 2000);
+  };
+
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMessage.trim() || !selectedUser) return;
+    if (!newMessage.trim() || !selectedUser || !currentUser) return;
+    
     const content = newMessage;
     setNewMessage("");
-    await supabase.from("messages").insert([{ sender_id: currentUser.id, receiver_id: selectedUser.id, content: content }]);
+    
+    // DEBUG LOG
+    console.log("Attempting to send:", { sender: currentUser.id, receiver: selectedUser.id, content: content });
+
+    const { error } = await supabase.from("messages").insert([{ 
+      sender_id: currentUser.id, 
+      receiver_id: selectedUser.id, 
+      content: content 
+    }]);
+
+    if (error) {
+      console.error("Supabase Insert Error:", error);
+      alert(`Failed to send: ${error.message}`);
+    }
   };
 
   // Sort profiles by who has the most recent message
@@ -181,10 +251,16 @@ function MessagesContent() {
           <>
             <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4">
               <button onClick={() => setSelectedUser(null)} className="md:hidden text-white"><ArrowLeft size={20} /></button>
-              <img src={selectedUser.avatar_url || "/logo.png"} alt="User" className="w-8 h-8 rounded-full object-cover bg-gray-700" />
+              <div className="relative">
+                <img src={selectedUser.avatar_url || "/logo.png"} alt="User" className="w-8 h-8 rounded-full object-cover bg-gray-700" />
+                {/* ONLINE STATUS DOT */}
+                {isOnline && <span className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-black rounded-full"></span>}
+              </div>
               <div>
                 <h2 className="text-lg font-bold text-white leading-tight">{selectedUser.full_name}</h2>
-                <p className="text-gray-500 text-xs">@{selectedUser.username}</p>
+                <p className="text-gray-500 text-xs">
+                  {isTyping ? <span className="text-green-500">typing...</span> : isOnline ? "Online" : `@${selectedUser.username}`}
+                </p>
               </div>
             </header>
 
@@ -209,7 +285,13 @@ function MessagesContent() {
 
             <form onSubmit={sendMessage} className="p-4 border-t border-gray-800 bg-black">
               <div className="flex gap-2">
-                <input type="text" value={newMessage} onChange={(e) => setNewMessage(e.target.value)} placeholder="Start a new message" className="flex-1 bg-gray-900 border border-gray-700 rounded-full px-4 py-3 text-white outline-none focus:border-green-500 transition" />
+                <input 
+                  type="text" 
+                  value={newMessage} 
+                  onChange={handleTyping} 
+                  placeholder="Start a new message" 
+                  className="flex-1 bg-gray-900 border border-gray-700 rounded-full px-4 py-3 text-white outline-none focus:border-green-500 transition" 
+                />
                 <button type="submit" disabled={!newMessage.trim()} className="bg-green-500 p-3 rounded-full text-black hover:bg-green-400 transition disabled:opacity-50"><Send size={20} /></button>
               </div>
             </form>
