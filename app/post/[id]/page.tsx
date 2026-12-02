@@ -7,12 +7,12 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+// THE MAGIC FIX: Tells Next.js 16 to bypass static generation for this route
+export const instant = false;
+
 async function getPost(id: string) {
   const numericId = Number(id); 
   
-  // Log the ID so we can see what it is
-  console.log("Fetching ID:", id, "Converted to:", numericId);
-
   const { data, error } = await supabase
     .from("posts")
     .select("*")
@@ -25,7 +25,6 @@ async function getPost(id: string) {
   return data;
 }
 
-// FIX: Made params a Promise and awaited it
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const resolvedParams = await params;
   const post = await getPost(resolvedParams.id);
@@ -67,7 +66,6 @@ async function PostContent({ id }: { id: string }) {
       <div className="p-8 text-center text-red-500 text-lg">
         <p className="font-bold">Database Error:</p>
         <p>{post.error}</p>
-        <p className="text-sm mt-2 text-gray-400">Hint: {post.hint || "Check if RLS is blocking access."}</p>
       </div>
     );
   }
@@ -97,7 +95,6 @@ async function PostContent({ id }: { id: string }) {
   );
 }
 
-// FIX: Made params a Promise and awaited it
 export default async function PostPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
 
