@@ -32,6 +32,16 @@ function ProfileContent() {
 
   useEffect(() => {
     fetchProfileData();
+
+    // LIVE FOLLOWER SUBSCRIPTION
+    const channel = supabase.channel('live-follows')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'follows' }, () => {
+        // Refresh the counts and lists automatically
+        fetchProfileData();
+      })
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
   }, [username]);
 
   const fetchProfileData = async () => {
@@ -64,12 +74,8 @@ function ProfileContent() {
     if (!currentUser || !profile) return;
     if (isFollowing) {
       await supabase.from("follows").delete().match({ follower_id: currentUser.id, following_id: profile.id });
-      setIsFollowing(false);
-      setFollowersCount(prev => prev - 1);
     } else {
       await supabase.from("follows").insert([{ follower_id: currentUser.id, following_id: profile.id }]);
-      setIsFollowing(true);
-      setFollowersCount(prev => prev + 1);
       toast.success(`Followed @${profile.username}`);
     }
   };
