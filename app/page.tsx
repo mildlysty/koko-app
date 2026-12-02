@@ -89,6 +89,7 @@ export default function HomePage() {
   useEffect(() => {
     checkUser(); 
     fetchPosts();
+    fetchGlobalTrends(); // Fetch trends immediately on load
   }, []); 
 
   useEffect(() => {
@@ -147,36 +148,63 @@ export default function HomePage() {
     const { data } = await supabase.from("posts").select(`*, likes (user_id), replies (id), reposts (user_id)`).order("created_at", { ascending: false });
     if (data) {
       setPosts(data);
-      calculateTrends(data);
       fetchSuggestedUsers();
     }
     setLoading(false);
+  };
+
+  const fetchGlobalTrends = async () => {
+    const { data, error } = await supabase.rpc('get_trending_hashtags');
+    
+    if (data && !error) {
+      const formattedTrends = data.map((t: any) => ({
+        tag: t.hashtag,
+        count: t.post_count
+      }));
+      setTrends(formattedTrends);
+    }
   };
 
   const handlePostViewed = (postId: number) => {
     setPosts(prev => prev.map(p => p.id === postId ? { ...p, views: (p.views || 0) + 1 } : p));
   };
 
-  const calculateTrends = (allPosts: any[]) => {
-    const hashtagCount: { [key: string]: number } = {};
-    const regex = /#[\w]+/g;
-    allPosts.forEach(post => {
-      const matches = post.content?.match(regex);
-      if (matches) {
-        matches.forEach((tag: string) => {
-          hashtagCount[tag.toLowerCase()] = (hashtagCount[tag.toLowerCase()] || 0) + 1;
-        });
-      }
-    });
-    const sortedTrends = Object.keys(hashtagCount).map(tag => ({ tag, count: hashtagCount[tag] })).sort((a, b) => b.count - a.count).slice(0, 4);
-    setTrends(sortedTrends);
-  };
-
   const fetchSuggestedUsers = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    const { data } = await supabase.from('profiles').select('*').neq('id', session.user.id).limit(3);
+
+    // 1. Get the IDs of people the current user is already following
+    const { data: followingData } = await supabase
+      .from('follows')
+      .select('following_id')
+      .eq('follower_id', session.user.id);
+
+    const followingIds = followingData?.map(f => f.following_id) || [];
+    followingIds.push(session.user.id);
+
+    // 2. Fetch profiles that are NOT in that list
+    const { data } = await supabase
+      .from('profiles')
+      .select('*')
+      .not('id', 'in', `(${followingIds.join(',')})`)
+      .limit(3);
+      
     if (data) setSuggestedUsers(data);
+  };
+
+  const handleQuickFollow = async (targetUserId: string, username: string) => {
+    if (!userId) return;
+    
+    const { error } = await supabase
+      .from('follows')
+      .insert([{ follower_id: userId, following_id: targetUserId }]);
+      
+    if (!error) {
+      toast.success(`Followed @${username}`);
+      setSuggestedUsers(prev => prev.filter(u => u.id !== targetUserId));
+    } else {
+      toast.error("Failed to follow.");
+    }
   };
 
   const fetchReplies = async (postId: number) => {
@@ -303,7 +331,6 @@ export default function HomePage() {
               <Link href="/" className="p-3 bg-gray-900 text-green-500 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 w-fit lg:w-full transition"><HomeIcon size={26} /> <span className="hidden lg:block">Home</span></Link>
               <Link href="/explore" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Search size={26} /> <span className="hidden lg:block">Explore</span></Link>
               
-              {/* DESKTOP NOTIFICATIONS BADGE */}
               <Link href="/notifications" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative">
                   <Bell size={26} />
@@ -316,13 +343,12 @@ export default function HomePage() {
                 <span className="hidden lg:block">Notifications</span>
               </Link>
 
-              {/* DESKTOP MESSAGES BADGE */}
               <Link href="/messages" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative">
                   <Mail size={26} />
                   {unreadMessages > 0 && (
                     <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full border-2 border-black min-w-[20px]">
-                      {unreadMessages > 20 ? '20+' : unreadMessages}
+                      {unreadMessages > 9 ? '9+' : unreadMessages}
                     </span>
                   )}
                 </div>
@@ -454,10 +480,10 @@ export default function HomePage() {
             <div className="space-y-4">
               {trends.length === 0 ? <p className="text-gray-500 text-sm">No trends yet. Make a post with #hashtags!</p> : 
                 trends.map((trend, i) => (
-                <div key={i} className="hover:bg-gray-800/50 p-2 -m-2 rounded-lg transition cursor-pointer">
-                  <p className="text-gray-500 text-xs">Trending</p>
+                <div key={i} className="hover:bg-gray-800/50 p-2 -m-2 rounded-lg transition cursor-pointer" onClick={() => router.push(`/explore?tag=${trend.tag}`)}>
+                  <p className="text-gray-500 text-xs">Trending in the world</p>
                   <p className="font-bold mt-0.5 text-white">{trend.tag}</p>
-                  <p className="text-gray-500 text-xs mt-0.5">{trend.count} posts</p>
+                  <p className="text-gray-500 text-xs mt-0.5">{formatNumber(trend.count)} posts</p>
                 </div>
               ))}
             </div>
@@ -475,9 +501,17 @@ export default function HomePage() {
                       <p className="text-gray-500 text-sm">@{u.username}</p>
                     </div>
                   </div>
-                  <button className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition">Follow</button>
+                  <button 
+                    onClick={(e) => { e.preventDefault(); handleQuickFollow(u.id, u.username); }}
+                    className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition"
+                  >
+                    Follow
+                  </button>
                 </Link>
               ))}
+              {suggestedUsers.length === 0 && (
+                <p className="text-gray-500 text-sm">You're following everyone!</p>
+              )}
             </div>
           </div>
         </aside>
@@ -537,7 +571,6 @@ export default function HomePage() {
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
         
-        {/* MOBILE NOTIFICATIONS BADGE */}
         <Link href="/notifications" className="relative">
           <Bell size={26} />
           {unreadCount > 0 && (
@@ -547,12 +580,11 @@ export default function HomePage() {
           )}
         </Link>
 
-        {/* MOBILE MESSAGES BADGE */}
         <Link href="/messages" className="relative">
           <Mail size={26} className="hover:text-white transition" />
           {unreadMessages > 0 && (
             <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[10px] font-bold px-1.5 h-5 flex items-center justify-center rounded-full border-2 border-black min-w-[20px]">
-              {unreadMessages > 20 ? '20+' : unreadMessages}
+              {unreadMessages > 9 ? '9+' : unreadMessages}
             </span>
           )}
         </Link>
