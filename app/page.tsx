@@ -188,14 +188,21 @@ export default function HomePage() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
     
+    // SIMPLIFIED QUERY FOR DEBUGGING
     const { data, error } = await supabase
       .from("notifications")
-      .select(`*, actor:actor_id (full_name, username, avatar_url)`)
+      .select("*")
       .eq("user_id", session.user.id)
       .order("created_at", { ascending: false });
 
-    if (error) console.error("Error fetching notifications:", error);
-    if (data) setNotifications(data);
+    if (error) {
+      console.error("Error fetching notifications:", error);
+    }
+    
+    if (data) {
+      console.log("Fetched notifications:", data);
+      setNotifications(data);
+    }
   };
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
