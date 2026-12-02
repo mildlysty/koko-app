@@ -1,276 +1,224 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect } from "react";
 import { supabase } from "../../supabase"; 
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail } from "lucide-react";
+import { ArrowLeft, Camera, Calendar, MapPin, Link as LinkIcon, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { Toaster, toast } from "sonner";
 
-function ProfileContent() {
-  const params = useParams();
-  const username = params.username as string;
+export default function ProfilePage() {
+  const { username } = useParams();
+  const router = useRouter();
   
   const [profile, setProfile] = useState<any>(null);
   const [posts, setPosts] = useState<any[]>([]);
+  const [isOwnProfile, setIsOwnProfile] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [isFollowing, setIsFollowing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [activeTab, setActiveTab] = useState("posts");
   
-  const [followersCount, setFollowersCount] = useState(0);
-  const [followingCount, setFollowingCount] = useState(0);
-  const [showFollowersModal, setShowFollowersModal] = useState(false);
-  const [modalData, setModalData] = useState<any[]>([]);
-  const [modalTitle, setModalTitle] = useState("");
-
+  const [fullName, setFullName] = useState("");
+  const [bio, setBio] = useState("");
   const [isEditing, setIsEditing] = useState(false);
-  const [editName, setEditName] = useState("");
-  const [editBio, setEditBio] = useState("");
-  const [uploadingImage, setUploadingImage] = useState(false);
-
-  const router = useRouter();
 
   useEffect(() => {
-    fetchProfileData();
-
-    // LIVE FOLLOWER SUBSCRIPTION
-    const channel = supabase.channel('live-follows')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'follows' }, () => {
-        // Refresh the counts and lists automatically
-        fetchProfileData();
-      })
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    fetchProfileAndPosts();
   }, [username]);
 
-  const fetchProfileData = async () => {
+  const fetchProfileAndPosts = async () => {
+    setLoading(true);
     const { data: { session } } = await supabase.auth.getSession();
-    if (session) setCurrentUser(session.user);
-    
-    const { data: profileData } = await supabase.from("profiles").select("*").eq("username", username).single();
-    if (!profileData) return router.push("/");
-    
-    setProfile(profileData);
-    setEditName(profileData.full_name || "");
-    setEditBio(profileData.bio || "");
 
-    if (session && session.user.id !== profileData.id) {
-      const { data: followData } = await supabase.from("follows").select("*").eq("follower_id", session.user.id).eq("following_id", profileData.id).single();
-      setIsFollowing(!!followData);
+    // 1. Fetch Profile Data
+    const { data: profileData } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("username", username)
+      .single();
+
+    if (!profileData) {
+      setLoading(false);
+      return;
     }
 
-    const { count: followers } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profileData.id);
-    const { count: following } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profileData.id);
-    setFollowersCount(followers || 0);
-    setFollowingCount(following || 0);
+    setProfile(profileData);
+    setFullName(profileData.full_name || "");
+    setBio(profileData.bio || "");
+    
+    if (session?.user.id === profileData.id) {
+      setIsOwnProfile(true);
+    }
 
-    const { data: postsData } = await supabase.from("posts").select("*").eq("user_name", profileData.username).order("created_at", { ascending: false });
+    // 2. Fetch User's Posts
+    const { data: postsData } = await supabase
+      .from("posts")
+      .select(`*, likes (user_id), replies (count), reposts (user_id)`)
+      .eq("user_name", profileData.username)
+      .order("created_at", { ascending: false });
+
     if (postsData) setPosts(postsData);
     setLoading(false);
   };
 
-  const handleFollowToggle = async () => {
-    if (!currentUser || !profile) return;
-    if (isFollowing) {
-      await supabase.from("follows").delete().match({ follower_id: currentUser.id, following_id: profile.id });
-    } else {
-      await supabase.from("follows").insert([{ follower_id: currentUser.id, following_id: profile.id }]);
-      toast.success(`Followed @${profile.username}`);
-    }
+  const updateProfile = async () => {
+    setUploading(true);
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+
+    await supabase.from("profiles").update({ full_name: fullName, bio: bio }).eq("id", session.user.id);
+    setIsEditing(false);
+    fetchProfileAndPosts();
+    setUploading(false);
   };
 
-  const openFollowList = async (type: 'followers' | 'following') => {
-    setModalTitle(type === 'followers' ? 'Followers' : 'Following');
-    setShowFollowersModal(true);
-    
-    const { data } = await supabase.from('follows').select(`
-      follower: follower_id (id, username, full_name, avatar_url),
-      following: following_id (id, username, full_name, avatar_url)
-    `).eq(type === 'followers' ? 'following_id' : 'follower_id', profile.id);
-
-    if (data) {
-      const formattedData = data.map((d: any) => type === 'followers' ? d.follower : d.following);
-      setModalData(formattedData);
-    }
-  };
-
-  const handleImageUpload = async (event: any, type: 'avatar_url' | 'header_url') => {
+  const uploadImage = async (event: any, type: 'avatar_url' | 'header_url') => {
     try {
-      setUploadingImage(true);
+      setUploading(true);
       const file = event.target.files[0];
       if (!file) return;
-
+      
       const fileExt = file.name.split('.').pop();
-      const fileName = `${profile.id}-${Math.random()}.${fileExt}`;
-      const { error: uploadError } = await supabase.storage.from('media').upload(`${type}/${fileName}`, file);
+      const fileName = `${Math.random()}.${fileExt}`;
+      const filePath = `${type}-${fileName}`;
+
+      let { error: uploadError } = await supabase.storage.from('media').upload(filePath, file);
       if (uploadError) throw uploadError;
 
-      const { data } = supabase.storage.from('media').getPublicUrl(`${type}/${fileName}`);
-      await supabase.from('profiles').update({ [type]: data.publicUrl }).eq('id', profile.id);
+      const { data } = supabase.storage.from('media').getPublicUrl(filePath);
+      const { data: { session } } = await supabase.auth.getSession();
       
-      setProfile((prev: any) => ({ ...prev, [type]: data.publicUrl }));
-      toast.success("Image updated!");
-    } catch (error: any) { toast.error(error.message); } finally { setUploadingImage(false); }
+      await supabase.from('profiles').update({ [type]: data.publicUrl }).eq('id', session?.user.id);
+      fetchProfileAndPosts(); 
+    } catch (error: any) {
+      alert(error.message);
+    } finally {
+      setUploading(false);
+    }
   };
 
-  const saveProfileChanges = async () => {
-    setUploadingImage(true);
-    await supabase.from("profiles").update({ full_name: editName, bio: editBio }).eq("id", profile.id);
-    setProfile((prev: any) => ({ ...prev, full_name: editName, bio: editBio }));
-    setIsEditing(false);
-    toast.success("Profile saved!");
-    setUploadingImage(false);
-  };
+  if (loading) return <div className="p-8 text-center text-gray-500">Loading Profile...</div>;
+  if (!profile) return <div className="p-8 text-center text-white text-xl">User @{username} not found.</div>;
 
-  const formatTime = (dateString: string) => {
-    const diffInSeconds = Math.floor((new Date().getTime() - new Date(dateString).getTime()) / 1000);
-    if (diffInSeconds < 60) return "Just now";
-    if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m`;
-    if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h`;
-    return `${Math.floor(diffInSeconds / 86400)}d`;
-  };
-
-  if (loading) return <div className="p-8 text-center text-white min-h-screen bg-black">Loading...</div>;
-
-  const isOwnProfile = currentUser && profile && currentUser.id === profile.id;
+  const filteredPosts = posts.filter(post => {
+    if (activeTab === "media") return post.image_url;
+    if (activeTab === "replies") return post.replies?.[0]?.count > 0;
+    return true;
+  });
 
   return (
-    <>
-      <Toaster position="top-center" richColors />
-      <div className="w-full max-w-[600px] mx-auto border-r border-l border-gray-800 min-h-screen pb-20 bg-black">
-        <div className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4">
-          <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition"><ArrowLeft size={20} className="text-white" /></Link>
-          <div>
-            <h2 className="text-xl font-bold text-white">{profile?.full_name}</h2>
-            <p className="text-gray-500 text-sm">{posts.length} posts</p>
-          </div>
-        </div>
-
-        <div className="h-48 bg-gray-800 relative">
-          {profile?.header_url && <img src={profile.header_url} className="w-full h-full object-cover" />}
-        </div>
-
-        <div className="px-4 relative flex justify-between items-end">
-          <div className="w-32 h-32 rounded-full border-4 border-black bg-gray-700 absolute -top-16 overflow-hidden">
-            <img src={profile?.avatar_url || "/logo.png"} className="w-full h-full object-cover" />
-          </div>
-          
-          <div className="ml-auto mt-3 flex gap-2">
-            {!isOwnProfile && (
-               <button onClick={() => router.push(`/messages?user=${profile.username}`)} className="border border-gray-600 text-white font-bold p-2 px-3 rounded-full hover:bg-gray-900 transition flex items-center justify-center">
-                 <Mail size={20} />
-               </button>
-            )}
-            
-            {isOwnProfile ? (
-              <button onClick={() => setIsEditing(true)} className="border border-gray-600 text-white font-bold px-4 py-1.5 rounded-full hover:bg-gray-900 transition">Edit Profile</button>
-            ) : (
-              <button onClick={handleFollowToggle} className={`font-bold px-6 py-1.5 rounded-full transition ${isFollowing ? "border border-gray-600 text-white hover:border-red-500 hover:text-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
-                {isFollowing ? "Following" : "Follow"}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-20 px-4 pb-4 border-b border-gray-800">
-          <h1 className="text-2xl font-bold text-white leading-tight">{profile?.full_name}</h1>
-          <p className="text-gray-500">@{profile?.username}</p>
-          {profile?.bio && <p className="mt-4 text-white text-[15px] whitespace-pre-wrap">{profile.bio}</p>}
-          
-          <div className="flex flex-wrap items-center gap-4 mt-4 text-gray-500 text-sm">
-            <div className="flex items-center gap-1"><MapPin size={16} /><span>Earth</span></div>
-            <div className="flex items-center gap-1 text-green-500"><LinkIcon size={16} /><a href={`https://koko-app-alpha.vercel.app/profile/${profile?.username}`} className="hover:underline">koko.app/{profile?.username}</a></div>
-            <div className="flex items-center gap-1"><CalendarDays size={16} /><span>Joined KOKO</span></div>
-          </div>
-          
-          <div className="flex items-center gap-4 mt-4 text-sm">
-             <button onClick={() => openFollowList('following')} className="hover:underline"><span className="font-bold text-white">{followingCount}</span> <span className="text-gray-500">Following</span></button>
-             <button onClick={() => openFollowList('followers')} className="hover:underline"><span className="font-bold text-white">{followersCount}</span> <span className="text-gray-500">Followers</span></button>
-          </div>
-        </div>
-
+    <div className="w-full max-w-[600px] mx-auto border-r border-l border-gray-800 min-h-screen pb-20 bg-black">
+      {/* Header */}
+      <div className="sticky top-0 bg-black/80 backdrop-blur-xl px-4 py-2 border-b border-gray-800 z-10 flex items-center gap-6">
+        <button onClick={() => router.back()} className="hover:bg-gray-800 p-2 rounded-full transition text-white">
+          <ArrowLeft size={20} />
+        </button>
         <div>
-          {posts.map((post) => (
-            <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition">
-              <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden"><img src={profile?.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" /></div>
-              <div className="w-full">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-white">{profile?.full_name}</span>
-                  <span className="text-gray-500 text-sm">@{profile?.username} · {formatTime(post.created_at)}</span>
-                </div>
-                {post.content && <p className="mt-1 text-[15px] text-white leading-relaxed">{post.content}</p>}
-                {post.image_url && <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800"><img src={post.image_url} alt="Post" className="w-full object-cover" /></div>}
-              </div>
-            </div>
-          ))}
+          <h2 className="text-xl font-bold text-white leading-tight">{profile.full_name}</h2>
+          <p className="text-gray-500 text-sm">{posts.length} posts</p>
         </div>
+      </div>
 
-        {/* FOLLOWERS MODAL */}
-        {showFollowersModal && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-            <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
-              <div className="flex items-center p-4 border-b border-gray-800 bg-black/80">
-                <button onClick={() => setShowFollowersModal(false)} className="text-white hover:bg-gray-800 p-2 rounded-full transition mr-4"><X size={20} /></button>
-                <h2 className="text-xl font-bold text-white">{modalTitle}</h2>
-              </div>
-              <div className="overflow-y-auto">
-                {modalData.length === 0 ? <div className="p-8 text-center text-gray-500">No users yet.</div> : 
-                  modalData.map((user, i) => (
-                  <Link href={`/profile/${user.username}`} key={i} onClick={() => setShowFollowersModal(false)} className="p-4 border-b border-gray-800 flex items-center gap-3 hover:bg-gray-900/50 transition cursor-pointer">
-                    <img src={user.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
-                    <div>
-                      <p className="font-bold text-white leading-tight">{user.full_name}</p>
-                      <p className="text-gray-500 text-sm">@{user.username}</p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* EDIT MODAL */}
-        {isEditing && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
-              <div className="flex items-center justify-between p-4 border-b border-gray-800">
-                <div className="flex items-center gap-6">
-                  <button onClick={() => setIsEditing(false)} className="text-white hover:bg-gray-800 p-2 rounded-full transition"><X size={20} /></button>
-                  <h2 className="text-xl font-bold text-white">Edit Profile</h2>
-                </div>
-                <button onClick={saveProfileChanges} disabled={uploadingImage} className="bg-white text-black font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition">Save</button>
-              </div>
-              <div className="p-4 space-y-4 overflow-y-auto">
-                <div className="h-32 bg-gray-800 rounded-xl relative group overflow-hidden border border-gray-700">
-                  {profile?.header_url && <img src={profile.header_url} className="w-full h-full object-cover" />}
-                  <label className="absolute inset-0 bg-black/50 hidden group-hover:flex items-center justify-center cursor-pointer transition">
-                    <Camera className="text-white" size={24} /><input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'header_url')} />
-                  </label>
-                </div>
-                <div className="w-20 h-20 rounded-full bg-gray-800 border-4 border-black relative -mt-10 ml-2 group overflow-hidden">
-                  <img src={profile?.avatar_url || "/logo.png"} className="w-full h-full object-cover" />
-                  <label className="absolute inset-0 bg-black/50 hidden group-hover:flex items-center justify-center cursor-pointer transition">
-                    <Camera className="text-white" size={16} /><input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'avatar_url')} />
-                  </label>
-                </div>
-                <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
-                  <label className="text-gray-500 text-xs font-bold">Name</label>
-                  <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-transparent outline-none text-white mt-1" />
-                </div>
-                <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
-                  <label className="text-gray-500 text-xs font-bold">Bio</label>
-                  <textarea value={editBio} onChange={(e) => setEditBio(e.target.value)} className="w-full bg-transparent outline-none text-white mt-1 resize-none" rows={3} />
-                </div>
-              </div>
-            </div>
-          </div>
+      {/* Banner */}
+      <div className="h-48 bg-gray-800 relative group">
+        {profile.header_url && <img src={profile.header_url} className="w-full h-full object-cover" />}
+        {isOwnProfile && (
+          <label className="absolute inset-0 bg-black/50 hidden group-hover:flex items-center justify-center cursor-pointer transition">
+            <Camera className="text-white" size={32} />
+            <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadImage(e, 'header_url')} disabled={uploading} />
+          </label>
         )}
       </div>
-    </>
-  );
-}
 
-export default function DynamicProfilePage() {
-  return <Suspense fallback={<div className="p-8 text-center text-white bg-black min-h-screen">Loading...</div>}><ProfileContent /></Suspense>;
+      {/* Avatar */}
+      <div className="px-4 relative flex justify-between items-end -mt-16 mb-4">
+        <div className="w-32 h-32 rounded-full border-4 border-black bg-gray-700 relative group overflow-hidden">
+          <img src={profile.avatar_url || "/logo.png"} className="w-full h-full object-cover" />
+          {isOwnProfile && (
+            <label className="absolute inset-0 bg-black/50 hidden group-hover:flex items-center justify-center cursor-pointer transition">
+              <Camera className="text-white" size={24} />
+              <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadImage(e, 'avatar_url')} disabled={uploading} />
+            </label>
+          )}
+        </div>
+        
+        {isOwnProfile ? (
+          <button onClick={() => setIsEditing(!isEditing)} className="mb-2 border border-gray-600 text-white font-bold px-4 py-1.5 rounded-full hover:bg-gray-800 transition">
+            {isEditing ? "Cancel" : "Edit Profile"}
+          </button>
+        ) : (
+          <button className="mb-2 bg-white text-black font-bold px-6 py-1.5 rounded-full hover:bg-gray-200 transition">
+            Follow
+          </button>
+        )}
+      </div>
+
+      {/* Profile Info */}
+      <div className="px-4">
+        {isEditing ? (
+          <div className="bg-gray-900/50 p-4 rounded-2xl border border-gray-800 mb-4">
+            <label className="text-gray-500 text-sm font-bold">Name</label>
+            <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full bg-black border border-gray-700 rounded-lg p-2 text-white outline-none focus:border-green-500 mb-3" />
+            <label className="text-gray-500 text-sm font-bold">Bio</label>
+            <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Add a bio..." className="w-full bg-black border border-gray-700 rounded-lg p-2 text-white outline-none focus:border-green-500 resize-none" rows={3} />
+            <button onClick={updateProfile} disabled={uploading} className="mt-3 w-full bg-green-500 text-black font-bold px-6 py-2 rounded-full hover:bg-green-400 transition">
+              {uploading ? "Saving..." : "Save"}
+            </button>
+          </div>
+        ) : (
+          <>
+            <h1 className="text-2xl font-bold text-white">{profile.full_name}</h1>
+            <p className="text-gray-500">@{profile.username}</p>
+            <p className="mt-3 text-white text-[15px]">{profile.bio || "No bio yet."}</p>
+            
+            <div className="flex items-center gap-4 mt-3 text-gray-500 text-sm">
+              <div className="flex items-center gap-1"><Calendar size={16} /> Joined {new Date(profile.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</div>
+              <div className="flex items-center gap-1"><MapPin size={16} /> Earth</div>
+            </div>
+
+            <div className="flex gap-4 mt-4 text-sm">
+              <p className="text-gray-500 hover:underline cursor-pointer"><span className="text-white font-bold">120</span> Following</p>
+              <p className="text-gray-500 hover:underline cursor-pointer"><span className="text-white font-bold">450</span> Followers</p>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <div className="flex border-b border-gray-800 mt-4">
+        {["posts", "replies", "media", "likes"].map((tab) => (
+          <button 
+            key={tab}
+            onClick={() => setActiveTab(tab)} 
+            className={`flex-1 py-4 font-bold text-sm hover:bg-gray-900 transition relative capitalize ${activeTab === tab ? "text-white" : "text-gray-500"}`}
+          >
+            {tab}
+            {activeTab === tab && <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-1 bg-green-500 rounded-full" />}
+          </button>
+        ))}
+      </div>
+
+      {/* Feed */}
+      <div>
+        {filteredPosts.length === 0 ? (
+          <div className="p-8 text-center text-gray-500">No {activeTab} yet.</div>
+        ) : (
+          filteredPosts.map((post) => (
+            <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer block">
+              <img src={post.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
+              <div className="w-full">
+                <div className="flex items-center gap-1">
+                  <span className="font-bold text-white">{post.user_name}</span>
+                  <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {new Date(post.created_at).toLocaleDateString()}</span>
+                </div>
+                <p className="mt-1 text-[15px] leading-relaxed text-white whitespace-pre-wrap">{post.content}</p>
+                {post.image_url && (
+                  <img src={post.image_url} alt="Post" className="mt-3 rounded-2xl border border-gray-800 max-h-80 w-full object-cover" />
+                )}
+              </div>
+            </Link>
+          ))
+        )}
+      </div>
+    </div>
+  );
 }
