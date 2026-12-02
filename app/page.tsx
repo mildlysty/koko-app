@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, Send } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -80,6 +80,7 @@ export default function HomePage() {
   const [showNotifications, setShowNotifications] = useState(false);
   const unreadCount = notifications.filter(n => !n.is_read).length;
   
+  // Reply Modal States
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [newReply, setNewReply] = useState("");
@@ -91,7 +92,7 @@ export default function HomePage() {
   useEffect(() => {
     checkUser(); fetchPosts();
     
-    // SMOOTH REAL-TIME: Only updates the specific post that changed, preventing flickers
+    // SMOOTH REAL-TIME LISTENER
     const channel = supabase.channel('realtime-posts')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
         setPosts(prev => [payload.new, ...prev]);
@@ -101,10 +102,14 @@ export default function HomePage() {
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { 
+        fetchPosts(); 
+        if (replyingTo) fetchReplies(replyingTo.id); 
+      })
       .subscribe();
       
     return () => { supabase.removeChannel(channel); };
-  }, []);
+  }, [replyingTo]);
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -159,6 +164,11 @@ export default function HomePage() {
     if (data) setSuggestedUsers(data);
   };
 
+  const fetchReplies = async (postId: number) => {
+    const { data } = await supabase.from("replies").select("*").eq("post_id", postId).order("created_at", { ascending: true });
+    if (data) setReplies(data);
+  };
+
   const fetchNotifications = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
@@ -188,12 +198,29 @@ export default function HomePage() {
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
     
-    // Insert post - No need to call fetchPosts() because Realtime will catch it instantly!
     await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
     
     setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); 
     setIsPosting(false);
   };
+
+  // --- MISSING FUNCTIONS ADDED HERE ---
+  const openReplyModal = async (post: any) => { 
+    setReplyingTo(post); 
+    fetchReplies(post.id); 
+  };
+
+  const handleReply = async () => {
+    if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
+    setIsReplying(true);
+    await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
+    if (replyingTo.user_id !== userId) {
+      await supabase.from("notifications").insert([{ user_id: replyingTo.user_id, actor_name: userProfile.full_name, actor_avatar: userProfile.avatar_url, type: 'reply', content: newReply, post_id: replyingTo.id }]);
+    }
+    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
+    setIsReplying(false);
+  };
+  // ------------------------------------
 
   const handleLike = async (post: any, isLikedByMe: boolean) => {
     if (!userId) return;
@@ -219,15 +246,13 @@ export default function HomePage() {
     else { await supabase.from("bookmarks").insert([{ post_id: postId, user_id: userId }]); toast.success("Added to Bookmarks"); }
   };
 
-  // RICH SHARE FUNCTION
   const handleShare = async (post: any) => {
-    const url = `${window.location.origin}/post/${post.id}`; // Assuming you will add a single-post page later
+    const url = `${window.location.origin}/post/${post.id}`;
     const shareData = {
       title: `${post.user_name} on KOKO`,
       text: post.content || "Check out this post on KOKO!",
       url: url,
     };
-
     try {
       if (navigator.share) {
         await navigator.share(shareData);
@@ -432,6 +457,51 @@ export default function HomePage() {
         </aside>
       </div>
 
+      {/* REPLY MODAL */}
+      {replyingTo && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4" onClick={() => setReplyingTo(null)}>
+          <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-xl p-4" onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold text-white">Reply</h3>
+              <button onClick={() => setReplyingTo(null)} className="text-gray-500 hover:text-white"><X size={20} /></button>
+            </div>
+            
+            <div className="flex gap-3 mb-4">
+              <img src={replyingTo.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
+              <div>
+                <p className="font-bold text-white text-sm">{replyingTo.user_name}</p>
+                <p className="text-gray-400 text-sm">{replyingTo.content}</p>
+              </div>
+            </div>
+
+            <div className="flex gap-3 border-t border-gray-800 pt-4">
+              <img src={userProfile?.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
+              <div className="w-full">
+                <textarea value={newReply} onChange={e => setNewReply(e.target.value)} placeholder="Post your reply" className="w-full bg-transparent outline-none text-white resize-none" rows={2} />
+                <div className="flex justify-end mt-2">
+                  <button onClick={handleReply} disabled={!newReply.trim() || isReplying} className="bg-green-500 text-black font-bold px-4 py-1.5 rounded-full disabled:opacity-50 flex items-center gap-2">
+                    {isReplying ? "Replying..." : <><Send size={16} /> Reply</>}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Existing Replies List */}
+            <div className="mt-4 max-h-60 overflow-y-auto border-t border-gray-800 pt-4 space-y-3">
+              {replies.map(reply => (
+                <div key={reply.id} className="flex gap-3">
+                  <img src={reply.avatar_url || "/logo.png"} className="w-8 h-8 rounded-full" />
+                  <div>
+                    <p className="font-bold text-white text-sm">{reply.user_name}</p>
+                    <p className="text-gray-300 text-sm">{reply.content}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* LIGHTBOX */}
       {lightboxImage && (
         <div className="fixed inset-0 bg-black/95 z-[200] flex items-center justify-center p-4" onClick={() => setLightboxImage(null)}>
@@ -441,13 +511,4 @@ export default function HomePage() {
       )}
 
       {/* MOBILE BOTTOM NAV */}
-      <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
-        <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
-        <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
-        <button onClick={() => { setShowNotifications(true); markNotificationsAsRead(); }} className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-4 h-4 flex items-center justify-center rounded-full">{unreadCount}</span>}</button>
-        <Link href="/messages"><Mail size={26} className="hover:text-white transition" /></Link>
-        {userProfile && <Link href={`/profile/${userProfile.username}`}><User size={26} className="hover:text-white transition" /></Link>}
-      </nav>
-    </>
-  );
-}
+      <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p
