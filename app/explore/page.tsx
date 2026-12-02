@@ -1,122 +1,204 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { supabase } from "../supabase";
-import { useRouter } from "next/navigation";
-import { Search, UserPlus, UserCheck } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Search, X } from "lucide-react";
 import Link from "next/link";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
 
-export default function ExplorePage() {
-  const [profiles, setProfiles] = useState<any[]>([]);
+function ExploreContent() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [profiles, setProfiles] = useState<any[]>([]);
+  const [posts, setPosts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [following, setFollowing] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlTag = searchParams.get('tag');
 
   useEffect(() => {
+    // Check if we came from clicking a trend on the home page
+    if (urlTag) {
+      setSearchQuery(`#${urlTag}`);
+    }
     init();
-  }, []);
+  }, [urlTag]);
+
+  // Debounce the search so it doesn't query the database on every single keystroke
+  useEffect(() => {
+    const delayDebounceFn = setTimeout(() => {
+      if (searchQuery.trim()) {
+        performSearch(searchQuery);
+      } else {
+        setProfiles([]);
+        setPosts([]);
+      }
+    }, 400); // Wait 400ms after user stops typing
+
+    return () => clearTimeout(delayDebounceFn);
+  }, [searchQuery]);
 
   const init = async () => {
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return router.push("/login");
-    setCurrentUser(session.user);
+    if (session) setCurrentUser(session.user);
+  };
 
-    // Fetch all profiles
-    const { data: profileData } = await supabase.from("profiles").select("*").neq("id", session.user.id);
+  const performSearch = async (query: string) => {
+    setLoading(true);
+    const cleanQuery = query.startsWith('#') ? query : `%${query}%`;
+
+    // 1. Search Users
+    const { data: profileData } = await supabase
+      .from('profiles')
+      .select('*')
+      .or(`username.ilike.%${query}%,full_name.ilike.%${query}%`)
+      .limit(5);
+
+    // 2. Search Posts (Look for content matching, or specifically the hashtag)
+    let postQuery = supabase
+      .from('posts')
+      .select(`*, likes (user_id), replies (id), reposts (user_id), profiles (avatar_url, full_name)`)
+      .order('created_at', { ascending: false })
+      .limit(10);
+
+    if (query.startsWith('#')) {
+      // If it's a hashtag, search for exactly that tag
+      postQuery = postQuery.ilike('content', `%${query}%`);
+    } else {
+      // Otherwise, general search
+      postQuery = postQuery.ilike('content', `%${query}%`);
+    }
+
+    const { data: postData } = await postQuery;
+
     if (profileData) setProfiles(profileData);
-
-    // Fetch who I am following
-    const { data: followData } = await supabase.from("follows").select("following_id").eq("follower_id", session.user.id);
-    if (followData) setFollowing(followData.map(f => f.following_id));
-
+    if (postData) setPosts(postData);
+    
     setLoading(false);
   };
 
-  const toggleFollow = async (targetId: string) => {
+  const handleFollowToggle = async (e: React.MouseEvent, targetUserId: string) => {
+    e.preventDefault();
     if (!currentUser) return;
-    const isFollowing = following.includes(targetId);
 
-    if (isFollowing) {
-      // Unfollow
-      setFollowing(following.filter(id => id !== targetId));
-      await supabase.from("follows").delete().match({ follower_id: currentUser.id, following_id: targetId });
-    } else {
-      // Follow
-      setFollowing([...following, targetId]);
-      await supabase.from("follows").insert([{ follower_id: currentUser.id, following_id: targetId }]);
+    // Basic optimistic follow toggle (For simplicity, we just follow here)
+    const { error } = await supabase.from('follows').insert([{ follower_id: currentUser.id, following_id: targetUserId }]);
+    
+    if (!error) {
       toast.success("Followed user!");
+      // Refresh the search to update the button state
+      performSearch(searchQuery);
+    } else {
+      // Might already be followed, try unfollowing
+      await supabase.from('follows').delete().match({ follower_id: currentUser.id, following_id: targetUserId });
+      toast.success("Unfollowed user!");
+      performSearch(searchQuery);
     }
   };
 
-  const filteredProfiles = profiles.filter(p => 
-    p.username.toLowerCase().includes(searchQuery.toLowerCase()) || 
-    p.full_name?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
   return (
-    <>
-      <Toaster position="top-center" richColors />
-      <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full">
+    <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full bg-black">
+      {/* LEFT SIDEBAR (Just Back Button for Explore) */}
+      <aside className="hidden md:flex flex-col w-[68px] lg:w-[275px] p-2 lg:p-4 sticky top-0 h-screen border-r border-gray-800 flex-shrink-0">
+        <button onClick={() => router.push("/")} className="flex items-center gap-4 p-3 hover:bg-gray-900 rounded-full transition text-white w-fit lg:w-full">
+          <ArrowLeft size={24} />
+          <span className="hidden lg:block font-bold text-xl">Back</span>
+        </button>
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <main className="flex-1 max-w-[600px] border-r border-gray-800 min-h-screen">
         
-        {/* Left Sidebar (Placeholder to keep layout centered) */}
-        <aside className="hidden md:flex flex-col w-[68px] lg:w-[275px] p-2 lg:p-4 sticky top-0 h-screen border-r border-gray-800 flex-shrink-0">
-          <Link href="/" className="p-3 hover:bg-gray-900 rounded-xl cursor-pointer flex items-center gap-4 text-white transition w-fit lg:w-full">
-            <span className="text-2xl font-black">←</span> <span className="hidden lg:block text-lg font-bold">Back</span>
-          </Link>
-        </aside>
-
-        {/* Main Explore Content */}
-        <main className="flex-1 max-w-[600px] border-r border-gray-800 min-h-screen">
-          <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10">
-            <div className="relative">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500" size={20} />
-              <input 
-                type="text" 
-                placeholder="Search KOKO" 
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-gray-900 border border-transparent focus:border-green-500 focus:bg-black rounded-full py-3 pl-12 pr-4 text-white outline-none transition"
-              />
-            </div>
-          </header>
-
-          <div>
-            {loading ? (
-              <div className="p-8 text-center text-gray-500">Loading users...</div>
-            ) : filteredProfiles.length === 0 ? (
-              <div className="p-8 text-center text-gray-500">No users found.</div>
-            ) : (
-              filteredProfiles.map(profile => {
-                const isFollowing = following.includes(profile.id);
-                return (
-                  <div key={profile.id} className="p-4 border-b border-gray-800 flex items-center justify-between hover:bg-gray-900/30 transition cursor-pointer">
-                    <Link href={`/profile/${profile.username}`} className="flex items-center gap-3">
-                      <img src={profile.avatar_url || "/logo.png"} alt="User" className="w-12 h-12 rounded-full object-cover bg-gray-700" />
-                      <div>
-                        <p className="font-bold text-white hover:underline">{profile.full_name}</p>
-                        <p className="text-gray-500">@{profile.username}</p>
-                        {profile.bio && <p className="text-gray-400 text-sm mt-1 line-clamp-1">{profile.bio}</p>}
-                      </div>
-                    </Link>
-                    
-                    <button 
-                      onClick={() => toggleFollow(profile.id)}
-                      className={`px-4 py-1.5 rounded-full font-bold transition flex items-center gap-2 ${
-                        isFollowing ? "border border-gray-600 text-white hover:bg-red-500/10 hover:text-red-500 hover:border-red-500" : "bg-white text-black hover:bg-gray-200"
-                      }`}
-                    >
-                      {isFollowing ? "Following" : "Follow"}
-                    </button>
-                  </div>
-                );
-              })
+        {/* SEARCH HEADER */}
+        <div className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10">
+          <div className="relative">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500" size={20} />
+            <input 
+              type="text" 
+              placeholder="Search KOKO" 
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-gray-900 text-white pl-12 pr-10 py-3 rounded-full outline-none focus:ring-1 focus:ring-green-500 transition"
+            />
+            {searchQuery && (
+              <button onClick={() => setSearchQuery("")} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white">
+                <X size={18} />
+              </button>
             )}
           </div>
-        </main>
-      </div>
-    </>
+        </div>
+
+        {loading && (
+          <div className="p-8 text-center text-gray-500">Searching...</div>
+        )}
+
+        {!loading && searchQuery && profiles.length === 0 && posts.length === 0 && (
+          <div className="p-8 text-center text-gray-500">
+            No results found for "{searchQuery}"
+          </div>
+        )}
+
+        {/* USERS RESULTS */}
+        {!loading && profiles.length > 0 && (
+          <div className="border-b border-gray-800">
+            <h3 className="px-4 py-3 font-bold text-white bg-gray-900/30">People</h3>
+            {profiles.map(profile => (
+              <Link href={`/profile/${profile.username}`} key={profile.id} className="p-4 border-b border-gray-800 flex items-center justify-between hover:bg-gray-900/50 transition">
+                <div className="flex items-center gap-3">
+                  <img src={profile.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
+                  <div>
+                    <p className="font-bold text-white leading-tight">{profile.full_name}</p>
+                    <p className="text-gray-500 text-sm">@{profile.username}</p>
+                  </div>
+                </div>
+                <button 
+                  onClick={(e) => handleFollowToggle(e, profile.id)} 
+                  className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition"
+                >
+                  Follow
+                </button>
+              </Link>
+            ))}
+          </div>
+        )}
+
+        {/* POSTS RESULTS */}
+        {!loading && posts.length > 0 && (
+          <div>
+            <h3 className="px-4 py-3 font-bold text-white bg-gray-900/30">Posts</h3>
+            {posts.map(post => (
+              <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer block">
+                <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
+                  <img src={post.profiles?.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
+                </div>
+                <div className="w-full">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-white">{post.profiles?.full_name || post.user_name}</span>
+                    <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()}</span>
+                  </div>
+                  <p className="mt-1 text-[15px] text-white">{post.content}</p>
+                  {post.image_url && (
+                    <div className="mt-2 rounded-2xl overflow-hidden border border-gray-800">
+                      <img src={post.image_url} alt="Post" className="w-full object-cover" />
+                    </div>
+                  )}
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+
+      </main>
+    </div>
+  );
+}
+
+export default function ExplorePage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-white bg-black min-h-screen">Loading...</div>}>
+      <ExploreContent />
+    </Suspense>
   );
 }
