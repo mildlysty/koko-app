@@ -90,24 +90,30 @@ export default function HomePage() {
     checkUser(); 
     fetchPosts();
 
+    // The real magic: Listen to EVERYTHING
     const channel = supabase.channel('realtime-feed')
-      // Listen to ANY change on posts (creates, updates for views, deletes)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
         if (payload.eventType === 'INSERT') {
           setPosts(prev => [payload.new, ...prev]);
         } else if (payload.eventType === 'UPDATE') {
-          // Live Impression Update
+          // This makes impressions tick up LIVE
           setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
+        } else if (payload.eventType === 'DELETE') {
+          setPosts(prev => prev.filter(p => p.id !== payload.old.id));
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
+      
+      // THIS IS THE POPUP NOTIFICATION
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
         const newNotif = payload.new as any;
         
+        // If the notification is for YOU, show a popup instantly
         if (newNotif.user_id === userId) {
           fetchNotifications();
+          
           const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
           const actorName = actor?.full_name || "Someone";
 
@@ -150,6 +156,7 @@ export default function HomePage() {
   };
 
   const handlePostViewed = (postId: number) => {
+    // This updates the view count on YOUR screen instantly when it loads
     setPosts(prev => prev.map(p => p.id === postId ? { ...p, views: (p.views || 0) + 1 } : p));
   };
 
@@ -203,7 +210,7 @@ export default function HomePage() {
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
     const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
-    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
+    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); }
     setIsPosting(false);
   };
 
@@ -211,8 +218,8 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
     
-    // Insert Reply
-    const { error } = await supabase.from("replies").insert([{ 
+    // 1. Insert the reply
+    await supabase.from("replies").insert([{ 
       post_id: replyingTo.id, 
       user_id: userId, 
       content: newReply, 
@@ -220,8 +227,8 @@ export default function HomePage() {
       avatar_url: userProfile.avatar_url 
     }]);
 
-    // Insert Notification
-    if (!error && replyingTo.user_id !== userId) {
+    // 2. Trigger notification
+    if (replyingTo.user_id !== userId) {
       await supabase.from("notifications").insert([{ 
         user_id: replyingTo.user_id, 
         actor_id: userId, 
@@ -230,7 +237,7 @@ export default function HomePage() {
       }]);
     }
     
-    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts();
+    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
     setIsReplying(false);
   };
 
@@ -238,14 +245,21 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     
+    // Instantly update UI for YOU
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, likes: isLikedByMe ? p.likes.filter((l: any) => l.user_id !== userId) : [...p.likes, { user_id: userId }] } : p));
     
     if (isLikedByMe) {
       await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     } else {
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
+      // Trigger notification for the post owner
       if (post.user_id !== userId) {
-        await supabase.from("notifications").insert([{ user_id: post.user_id, actor_id: userId, type: 'like', post_id: post.id }]);
+        await supabase.from("notifications").insert([{ 
+          user_id: post.user_id, 
+          actor_id: userId, 
+          type: 'like', 
+          post_id: post.id 
+        }]);
       }
     }
   };
@@ -261,7 +275,12 @@ export default function HomePage() {
     } else { 
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
       if (post.user_id !== userId) {
-        await supabase.from("notifications").insert([{ user_id: post.user_id, actor_id: userId, type: 'repost', post_id: post.id }]);
+        await supabase.from("notifications").insert([{ 
+          user_id: post.user_id, 
+          actor_id: userId, 
+          type: 'repost', 
+          post_id: post.id 
+        }]);
       }
       toast.success("Reposted!"); 
     }
@@ -289,7 +308,7 @@ export default function HomePage() {
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
     await supabase.from("posts").delete().eq("id", postToDelete);
-    toast.success("Post deleted."); fetchPosts(); setPostToDelete(null);
+    toast.success("Post deleted."); setPostToDelete(null);
   };
 
   const handleMute = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
