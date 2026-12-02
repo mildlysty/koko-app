@@ -507,4 +507,4 @@ export default function HomePage() {
       )}
 
       {/* MOBILE BOTTOM NAV */}
-      <nav className="md:hidden fixed bottom-
+      <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z
