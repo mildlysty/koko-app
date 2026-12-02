@@ -75,7 +75,6 @@ export default function HomePage() {
   const [trends, setTrends] = useState<{tag: string, count: number}[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
-  const [showNotifications, setShowNotifications] = useState(false);
   const unreadCount = notifications.filter(n => !n.is_read).length;
   
   const [replyingTo, setReplyingTo] = useState<any>(null);
@@ -164,12 +163,6 @@ export default function HomePage() {
     if (data) setNotifications(data);
   };
 
-  const markNotificationsAsRead = async () => {
-    if (unreadCount === 0) return;
-    await supabase.from("notifications").update({ is_read: true }).eq("user_id", userId).eq("is_read", false);
-    fetchNotifications();
-  };
-
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) { setImageFile(file); setImagePreview(URL.createObjectURL(file)); }
@@ -194,9 +187,17 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
     await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
+    
+    // Create Notification for Reply
     if (replyingTo.user_id !== userId) {
-      await supabase.from("notifications").insert([{ user_id: replyingTo.user_id, actor_name: userProfile.full_name, actor_avatar: userProfile.avatar_url, type: 'reply', content: newReply, post_id: replyingTo.id }]);
+      await supabase.from("notifications").insert([{ 
+        user_id: replyingTo.user_id, 
+        actor_id: userId, 
+        type: 'reply', 
+        post_id: replyingTo.id 
+      }]);
     }
+    
     setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
     setIsReplying(false);
   };
@@ -208,7 +209,15 @@ export default function HomePage() {
     if (isLikedByMe) await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     else {
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
-      if (post.user_id !== userId) await supabase.from("notifications").insert([{ user_id: post.user_id, actor_name: userProfile.full_name, actor_avatar: userProfile.avatar_url, type: 'like', content: post.content, post_id: post.id }]);
+      // Create Notification for Like
+      if (post.user_id !== userId) {
+        await supabase.from("notifications").insert([{ 
+          user_id: post.user_id, 
+          actor_id: userId, 
+          type: 'like', 
+          post_id: post.id 
+        }]);
+      }
     }
   };
 
@@ -217,7 +226,19 @@ export default function HomePage() {
     if (!userId) return;
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, reposts: isRepostedByMe ? p.reposts.filter((r: any) => r.user_id !== userId) : [...p.reposts, { user_id: userId }] } : p));
     if (isRepostedByMe) await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
-    else { await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); toast.success("Reposted!"); }
+    else { 
+      await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
+      // Create Notification for Repost
+      if (post.user_id !== userId) {
+        await supabase.from("notifications").insert([{ 
+          user_id: post.user_id, 
+          actor_id: userId, 
+          type: 'repost', 
+          post_id: post.id 
+        }]);
+      }
+      toast.success("Reposted!"); 
+    }
   };
 
   const handleBookmark = async (e: React.MouseEvent, postId: number, isBookmarked: boolean) => {
@@ -281,14 +302,15 @@ export default function HomePage() {
             <nav className="space-y-2 text-lg font-medium">
               <Link href="/" className="p-3 bg-gray-900 text-green-500 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 w-fit lg:w-full transition"><HomeIcon size={26} /> <span className="hidden lg:block">Home</span></Link>
               <Link href="/explore" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Search size={26} /> <span className="hidden lg:block">Explore</span></Link>
-              <button onClick={() => { setShowNotifications(true); markNotificationsAsRead(); }} className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
+              
+              {/* UPDATED NOTIFICATIONS LINK */}
+              <Link href="/notifications" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-5 h-5 flex items-center justify-center rounded-full">{unreadCount}</span>}</div>
                 <span className="hidden lg:block">Notifications</span>
-              </button>
+              </Link>
+
               <Link href="/messages" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Mail size={26} /> <span className="hidden lg:block">Messages</span></Link>
               <Link href="/bookmarks" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Bookmark size={26} /> <span className="hidden lg:block">Bookmarks</span></Link>
-              
-              {/* UPDATED PROFILE LINK */}
               {userProfile && <Link href={`/profile/${userProfile.username}`} className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><User size={26} /> <span className="hidden lg:block">Profile</span></Link>}
             </nav>
           </div>
@@ -456,7 +478,7 @@ export default function HomePage() {
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
-        <button onClick={() => { setShowNotifications(true); markNotificationsAsRead(); }} className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-4 h-4 flex items-center justify-center rounded-full">{unreadCount}</span>}</button>
+        <Link href="/notifications" className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-4 h-4 flex items-center justify-center rounded-full">{unreadCount}</span>}</Link>
         <Link href="/messages"><Mail size={26} className="hover:text-white transition" /></Link>
         {userProfile && <Link href={`/profile/${userProfile.username}`}><User size={26} className="hover:text-white transition" /></Link>}
       </nav>
