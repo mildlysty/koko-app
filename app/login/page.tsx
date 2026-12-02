@@ -64,7 +64,7 @@ export default function LoginPage() {
         return;
       }
 
-      // 2. Create Auth User
+      // 2. Create the user. If "Confirm Email" is OFF, this auto-logs them in.
       const { data: authData, error: authError } = await supabase.auth.signUp({ 
         email, 
         password,
@@ -79,20 +79,8 @@ export default function LoginPage() {
         return;
       }
       
-      // 3. FORCE LOGIN IMMEDIATELY (This fixes the permission error)
+      // 3. Create Profile Row in database (since they are now logged in)
       if (authData.user) {
-        const { error: signInError } = await supabase.auth.signInWithPassword({ 
-          email, 
-          password 
-        });
-
-        if (signInError) {
-           setErrorMsg(signInError.message);
-           toast.error(signInError.message);
-           return;
-        }
-
-        // 4. Create Profile Row (now that we are logged in!)
         const { error: profileError } = await supabase.from("profiles").insert([
           {
             id: authData.user.id,
