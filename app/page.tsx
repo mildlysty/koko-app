@@ -29,7 +29,7 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
     );
     if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
-  }, [postId]);
+  }, [postId, onViewed]);
   return <div ref={ref} className="absolute inset-0 pointer-events-none -z-10" />;
 };
 
@@ -100,14 +100,21 @@ export default function HomePage() {
     if (notif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
     if (notif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
     if (notif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
+    if (notif.type === 'message') toast(`${actorName} sent you a message!`, { icon: '✉️' });
   };
 
+  // 1. Initial Data Load
   useEffect(() => {
     checkUser(); 
     fetchPosts();
+  }, []); 
 
-    const channel = supabase.channel('realtime-feed')
-      // 1. Live Feed & Impressions
+  // 2. Realtime Subscriptions (Waits for userId to be populated)
+  useEffect(() => {
+    if (!userId) return; 
+
+    const channel = supabase.channel(`user-realtime-${userId}`)
+      // Feed Updates
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
         if (payload.eventType === 'INSERT') setPosts(prev => [payload.new, ...prev]);
         if (payload.eventType === 'UPDATE') setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
@@ -116,7 +123,7 @@ export default function HomePage() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       
-      // 2. Instant Real-time Popups
+      // Notifications
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
         const newNotif = payload.new as any;
         if (newNotif.user_id === userId) {
@@ -126,26 +133,7 @@ export default function HomePage() {
       })
       .subscribe();
 
-    // 3. Fallback Polling for Notifications (Guarantees popups even if websocket drops)
-    const pollInterval = setInterval(async () => {
-      if (!userId) return;
-      const { data } = await supabase.from("notifications")
-        .select("*")
-        .eq("user_id", userId)
-        .eq("is_read", false)
-        .order("created_at", { ascending: false });
-      
-      if (data && data.length > 0) {
-        data.forEach(notif => {
-          if (!seenNotifications.current.has(notif.id)) {
-            triggerPopup(notif);
-          }
-        });
-        setNotifications(data);
-      }
-    }, 3000);
-
-    return () => { supabase.removeChannel(channel); clearInterval(pollInterval); };
+    return () => { supabase.removeChannel(channel); };
   }, [userId, replyingTo]); 
 
   const checkUser = async () => {
@@ -153,7 +141,11 @@ export default function HomePage() {
     if (!session) return router.push("/login");
     setUserId(session.user.id);
     const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
-    if (data) { setUserProfile(data); fetchNotifications(); fetchModerationAndBookmarks(session.user.id); }
+    if (data) { 
+      setUserProfile(data); 
+      fetchNotifications(); 
+      fetchModerationAndBookmarks(session.user.id); 
+    }
   };
 
   const fetchModerationAndBookmarks = async (uid: string) => {
