@@ -3,15 +3,16 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { createClient } from "@supabase/supabase-js";
 
-// Initialize Supabase directly here to avoid any import path issues
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// 1. Fetch the post and parse the ID as a number
 async function getPost(id: string) {
-  const numericId = Number(id); // Forces the string "9" into the integer 9
+  const numericId = Number(id); 
   
+  // Log the ID so we can see what it is
+  console.log("Fetching ID:", id, "Converted to:", numericId);
+
   const { data, error } = await supabase
     .from("posts")
     .select("*")
@@ -19,15 +20,15 @@ async function getPost(id: string) {
     .single();
     
   if (error) {
-    // This passes the error to the UI so you can see it
     return { error: error.message, details: error.details, hint: error.hint };
   }
   return data;
 }
 
-// 2. THIS CREATES THE RICH X-STYLE PREVIEW
-export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
-  const post = await getPost(params.id);
+// FIX: Made params a Promise and awaited it
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const resolvedParams = await params;
+  const post = await getPost(resolvedParams.id);
 
   if (!post || post.error) {
     return { title: "Post not found on KOKO" };
@@ -44,20 +45,16 @@ export async function generateMetadata({ params }: { params: { id: string } }): 
       title: title,
       description: description,
       images: [{ url: imageUrl, width: 1200, height: 630 }],
-      siteName: "KOKO",
-      type: "article",
     },
     twitter: {
       card: "summary_large_image",
       title: title,
       description: description,
       images: [imageUrl],
-      creator: `@${post.user_name.toLowerCase()}`,
     },
   };
 }
 
-// 3. THIS DISPLAYS THE ACTUAL POST
 async function PostContent({ id }: { id: string }) {
   const post = await getPost(id);
 
@@ -90,7 +87,6 @@ async function PostContent({ id }: { id: string }) {
         <div className="mt-4 text-gray-500 text-sm border-b border-gray-800 pb-4">
           {new Date(post.created_at).toLocaleString()} · <span className="text-white font-bold">{post.views || 0}</span> Views
         </div>
-        
         <div className="mt-4 flex justify-center">
            <Link href="/" className="bg-green-500 text-black font-bold px-6 py-2 rounded-full hover:bg-green-400 transition">
              Open in KOKO App
@@ -101,7 +97,10 @@ async function PostContent({ id }: { id: string }) {
   );
 }
 
-export default function PostPage({ params }: { params: { id: string } }) {
+// FIX: Made params a Promise and awaited it
+export default async function PostPage({ params }: { params: Promise<{ id: string }> }) {
+  const resolvedParams = await params;
+
   return (
     <div className="max-w-xl mx-auto min-h-screen border-x border-gray-800 bg-black">
       <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 flex items-center gap-4 z-10">
@@ -112,7 +111,7 @@ export default function PostPage({ params }: { params: { id: string } }) {
       </header>
 
       <Suspense fallback={<div className="p-8 text-center text-gray-500">Loading post...</div>}>
-        <PostContent id={params.id} />
+        <PostContent id={resolvedParams.id} />
       </Suspense>
     </div>
   );
