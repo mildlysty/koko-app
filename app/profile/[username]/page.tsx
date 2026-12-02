@@ -92,15 +92,29 @@ function ProfileContent() {
     setModalType(type);
     setModalTitle(type === 'followers' ? 'Followers' : 'Following');
     setShowFollowersModal(true);
+    setModalData([]); // Clear previous data while loading
     
-    const { data } = await supabase.from('follows').select(`
-      follower: follower_id (id, username, full_name, avatar_url),
-      following: following_id (id, username, full_name, avatar_url)
-    `).eq(type === 'followers' ? 'following_id' : 'follower_id', profile.id);
+    // 1. Get the IDs from the follows table
+    const { data: followsData, error } = await supabase
+      .from('follows')
+      .select(type === 'followers' ? 'follower_id' : 'following_id')
+      .eq(type === 'followers' ? 'following_id' : 'follower_id', profile.id);
 
-    if (data) {
-      const formattedData = data.map((d: any) => type === 'followers' ? d.follower : d.following);
-      setModalData(formattedData);
+    if (error || !followsData || followsData.length === 0) {
+      return; // No followers/following
+    }
+
+    // 2. Extract the IDs into an array
+    const userIds = followsData.map((f: any) => type === 'followers' ? f.follower_id : f.following_id);
+
+    // 3. Fetch the profiles for those specific IDs
+    const { data: profilesData } = await supabase
+      .from('profiles')
+      .select('id, username, full_name, avatar_url')
+      .in('id', userIds);
+
+    if (profilesData) {
+      setModalData(profilesData);
     }
   };
 
