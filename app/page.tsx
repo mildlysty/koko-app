@@ -75,6 +75,9 @@ export default function HomePage() {
   const [trends, setTrends] = useState<{tag: string, count: number}[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
+  
+  // Use a Ref to track seen notifications to prevent duplicate popups
+  const seenNotifications = useRef<Set<string>>(new Set());
   const unreadCount = notifications.filter(n => !n.is_read).length;
   
   const [replyingTo, setReplyingTo] = useState<any>(null);
@@ -85,57 +88,65 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // --- LIVE SUBSCRIPTION ---
+  // --- POPUP HANDLER ---
+  const triggerPopup = async (notif: any) => {
+    if (seenNotifications.current.has(notif.id)) return;
+    seenNotifications.current.add(notif.id);
+
+    const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', notif.actor_id).single();
+    const actorName = actor?.full_name || "Someone";
+
+    if (notif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
+    if (notif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
+    if (notif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
+    if (notif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
+  };
+
   useEffect(() => {
     checkUser(); 
     fetchPosts();
 
     const channel = supabase.channel('realtime-feed')
-      // Listen to ALL changes on posts (for Impressions)
+      // 1. Live Feed & Impressions
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        if (payload.eventType === 'INSERT') {
-          setPosts(prev => [payload.new, ...prev]);
-        } else if (payload.eventType === 'UPDATE') {
-          // THIS UPDATES THE IMPRESSION LIVE WITHOUT REFRESHING
-          setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
-        }
+        if (payload.eventType === 'INSERT') setPosts(prev => [payload.new, ...prev]);
+        if (payload.eventType === 'UPDATE') setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       
-      // THIS IS THE X-STYLE POPUP NOTIFICATION
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
+      // 2. Instant Real-time Popups
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
         const newNotif = payload.new as any;
-        
-        // If the notification is for YOU, show a popup instantly
         if (newNotif.user_id === userId) {
           fetchNotifications();
-          
-          const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
-          const actorName = actor?.full_name || "Someone";
-
-          if (newNotif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
-          if (newNotif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
-          if (newNotif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
-          if (newNotif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
+          triggerPopup(newNotif);
         }
       })
       .subscribe();
 
-    // Keep polling every 5 seconds just in case the realtime drops
-    const interval = setInterval(async () => {
-      const { data } = await supabase.from("posts").select("id, views");
-      if (data) {
-        setPosts(prev => prev.map(p => {
-          const dbPost = data.find((d: any) => d.id === p.id);
-          return dbPost ? { ...p, views: dbPost.views } : p;
-        }));
+    // 3. Fallback Polling for Notifications (Guarantees popups even if websocket drops)
+    const pollInterval = setInterval(async () => {
+      if (!userId) return;
+      const { data } = await supabase.from("notifications")
+        .select("*")
+        .eq("user_id", userId)
+        .eq("is_read", false)
+        .order("created_at", { ascending: false });
+      
+      if (data && data.length > 0) {
+        data.forEach(notif => {
+          if (!seenNotifications.current.has(notif.id)) {
+            triggerPopup(notif);
+          }
+        });
+        setNotifications(data);
       }
-    }, 5000);
+    }, 3000);
 
-    return () => { supabase.removeChannel(channel); clearInterval(interval); };
-  }, [replyingTo, userId]); 
+    return () => { supabase.removeChannel(channel); clearInterval(pollInterval); };
+  }, [userId, replyingTo]); 
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -226,19 +237,15 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
     
-    // Insert Reply
-    const { error } = await supabase.from("replies").insert([{ 
+    await supabase.from("replies").insert([{ 
       post_id: replyingTo.id, 
       user_id: userId, 
       content: newReply, 
       user_name: userProfile.username, 
       avatar_url: userProfile.avatar_url 
     }]);
-
-    // The Database Trigger will handle the notification automatically
-    if (!error) {
-      setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts();
-    }
+    
+    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts();
     setIsReplying(false);
   };
 
@@ -251,7 +258,6 @@ export default function HomePage() {
     if (isLikedByMe) {
       await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     } else {
-      // The Database Trigger will handle the notification automatically
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
     }
   };
@@ -265,7 +271,6 @@ export default function HomePage() {
     if (isRepostedByMe) {
       await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
     } else { 
-      // The Database Trigger will handle the notification automatically
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
       toast.success("Reposted!"); 
     }
