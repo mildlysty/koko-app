@@ -19,14 +19,14 @@ function ExploreContent() {
   const urlTag = searchParams.get('tag');
 
   useEffect(() => {
-    // Check if we came from clicking a trend on the home page
+    // If we came from clicking a trend on the home page (e.g., ?tag=trending)
     if (urlTag) {
       setSearchQuery(`#${urlTag}`);
     }
     init();
   }, [urlTag]);
 
-  // Debounce the search so it doesn't query the database on every single keystroke
+  // Debounce the search
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
       if (searchQuery.trim()) {
@@ -35,7 +35,7 @@ function ExploreContent() {
         setProfiles([]);
         setPosts([]);
       }
-    }, 400); // Wait 400ms after user stops typing
+    }, 400);
 
     return () => clearTimeout(delayDebounceFn);
   }, [searchQuery]);
@@ -47,33 +47,30 @@ function ExploreContent() {
 
   const performSearch = async (query: string) => {
     setLoading(true);
-    const cleanQuery = query.startsWith('#') ? query : `%${query}%`;
-
-    // 1. Search Users
-    const { data: profileData } = await supabase
-      .from('profiles')
-      .select('*')
-      .or(`username.ilike.%${query}%,full_name.ilike.%${query}%`)
-      .limit(5);
-
-    // 2. Search Posts (Look for content matching, or specifically the hashtag)
-    let postQuery = supabase
-      .from('posts')
-      .select(`*, likes (user_id), replies (id), reposts (user_id), profiles (avatar_url, full_name)`)
-      .order('created_at', { ascending: false })
-      .limit(10);
-
-    if (query.startsWith('#')) {
-      // If it's a hashtag, search for exactly that tag
-      postQuery = postQuery.ilike('content', `%${query}%`);
+    
+    // Clean the query for user search (remove the # symbol)
+    const cleanUserQuery = query.replace('#', '');
+    
+    // 1. Search Users (Only if it's NOT a hashtag search)
+    if (!query.startsWith('#')) {
+      const { data: profileData } = await supabase
+        .from('profiles')
+        .select('*')
+        .or(`username.ilike.%${cleanUserQuery}%,full_name.ilike.%${cleanUserQuery}%`)
+        .limit(5);
+      if (profileData) setProfiles(profileData);
     } else {
-      // Otherwise, general search
-      postQuery = postQuery.ilike('content', `%${query}%`);
+      setProfiles([]); // Don't show users if searching for a hashtag
     }
 
-    const { data: postData } = await postQuery;
+    // 2. Search Posts
+    const { data: postData } = await supabase
+      .from('posts')
+      .select(`*, likes (user_id), replies (id), reposts (user_id)`)
+      .ilike('content', `%${query}%`) // Search for the exact text (e.g., %#trending%)
+      .order('created_at', { ascending: false })
+      .limit(20);
 
-    if (profileData) setProfiles(profileData);
     if (postData) setPosts(postData);
     
     setLoading(false);
@@ -83,24 +80,23 @@ function ExploreContent() {
     e.preventDefault();
     if (!currentUser) return;
 
-    // Basic optimistic follow toggle (For simplicity, we just follow here)
     const { error } = await supabase.from('follows').insert([{ follower_id: currentUser.id, following_id: targetUserId }]);
     
     if (!error) {
       toast.success("Followed user!");
-      // Refresh the search to update the button state
-      performSearch(searchQuery);
+      performSearch(searchQuery); 
     } else {
-      // Might already be followed, try unfollowing
       await supabase.from('follows').delete().match({ follower_id: currentUser.id, following_id: targetUserId });
       toast.success("Unfollowed user!");
       performSearch(searchQuery);
     }
   };
 
+  const isSearching = searchQuery.trim().length > 0;
+
   return (
     <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full bg-black">
-      {/* LEFT SIDEBAR (Just Back Button for Explore) */}
+      {/* LEFT SIDEBAR */}
       <aside className="hidden md:flex flex-col w-[68px] lg:w-[275px] p-2 lg:p-4 sticky top-0 h-screen border-r border-gray-800 flex-shrink-0">
         <button onClick={() => router.push("/")} className="flex items-center gap-4 p-3 hover:bg-gray-900 rounded-full transition text-white w-fit lg:w-full">
           <ArrowLeft size={24} />
@@ -130,11 +126,13 @@ function ExploreContent() {
           </div>
         </div>
 
+        {/* LOADING STATE */}
         {loading && (
           <div className="p-8 text-center text-gray-500">Searching...</div>
         )}
 
-        {!loading && searchQuery && profiles.length === 0 && posts.length === 0 && (
+        {/* NO RESULTS STATE */}
+        {!loading && isSearching && profiles.length === 0 && posts.length === 0 && (
           <div className="p-8 text-center text-gray-500">
             No results found for "{searchQuery}"
           </div>
@@ -171,11 +169,11 @@ function ExploreContent() {
             {posts.map(post => (
               <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer block">
                 <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
-                  <img src={post.profiles?.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
+                  <img src={post.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
                 </div>
                 <div className="w-full">
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-white">{post.profiles?.full_name || post.user_name}</span>
+                    <span className="font-bold text-white">{post.user_name}</span>
                     <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()}</span>
                   </div>
                   <p className="mt-1 text-[15px] text-white">{post.content}</p>
@@ -187,6 +185,15 @@ function ExploreContent() {
                 </div>
               </Link>
             ))}
+          </div>
+        )}
+
+        {/* DEFAULT STATE (When search is empty) */}
+        {!isSearching && (
+          <div className="p-8 text-center text-gray-500 mt-10">
+            <Search size={48} className="mx-auto mb-4 opacity-50" />
+            <h2 className="text-2xl font-bold text-white mb-2">Search KOKO</h2>
+            <p>Look for users, posts, and trending hashtags.</p>
           </div>
         )}
 
