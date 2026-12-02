@@ -24,17 +24,11 @@ export default function NotificationsPage() {
     if (!userId) return;
 
     const channel = supabase.channel('live-notifications-page')
-      // Listen for NEW notifications
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => {
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
         fetchNotifications();
       })
-      // Listen for READ notifications (so the badge updates if marked as read)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications' }, () => {
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
         fetchNotifications();
-      })
-      // Listen for new messages to update the blue badge
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
-        fetchUnreadMessages();
       })
       .subscribe();
 
@@ -50,13 +44,6 @@ export default function NotificationsPage() {
     if (profile) setUserProfile(profile);
 
     fetchNotifications();
-    fetchUnreadMessages();
-  };
-
-  const fetchUnreadMessages = async () => {
-    if (!userId) return;
-    const { count } = await supabase.from('messages').select('*', { count: 'exact', head: true }).eq('receiver_id', userId).eq('is_read', false);
-    setUnreadMessages(count || 0);
   };
 
   const fetchNotifications = async () => {
@@ -80,13 +67,11 @@ export default function NotificationsPage() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
     
-    // Update database
     await supabase.from("notifications")
       .update({ is_read: true })
       .eq("user_id", session.user.id)
       .eq("is_read", false);
       
-    // Instantly update UI
     setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
     setUnreadCount(0);
   };
@@ -97,18 +82,16 @@ export default function NotificationsPage() {
       case 'reply': return <MessageCircle size={24} className="text-blue-400" fill="currentColor" />;
       case 'follow': return <UserPlus size={24} className="text-green-500" />;
       case 'repost': return <Repeat size={24} className="text-green-500" />;
-      case 'message': return <Mail size={24} className="text-green-500" />;
       default: return <Bell size={24} className="text-gray-400" />;
     }
   };
 
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
 
-  if (loading) return <div className="p-8 text-center text-gray-500 bg-black min-h-screen">Loading Notifications...</div>;
+  if (loading) return <div className="p-8 text-center text-gray-500 bg-black min-h-screen">Loading...</div>;
 
   return (
     <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full bg-black">
-      
       {/* LEFT SIDEBAR */}
       <aside className="hidden md:flex flex-col w-[68px] lg:w-[275px] p-2 lg:p-4 sticky top-0 h-screen justify-between border-r border-gray-800 flex-shrink-0">
         <div>
@@ -126,14 +109,7 @@ export default function NotificationsPage() {
             </Link>
 
             <Link href="/messages" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
-              <div className="relative">
-                <Mail size={26} />
-                {unreadMessages > 0 && (
-                  <span className="absolute -top-1 -right-2 bg-[#1D9BF0] text-white text-[11px] font-bold w-5 h-5 flex items-center justify-center rounded-full border-2 border-black">
-                    {unreadMessages > 9 ? '9+' : unreadMessages}
-                  </span>
-                )}
-              </div>
+              <div className="relative"><Mail size={26} /></div>
               <span className="hidden lg:block">Messages</span>
             </Link>
             
@@ -150,13 +126,11 @@ export default function NotificationsPage() {
         </div>
       </aside>
 
-      {/* MAIN NOTIFICATIONS COLUMN */}
+      {/* MAIN CONTENT */}
       <main className="flex-1 max-w-[600px] border-r border-gray-800 min-h-screen">
         <div className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition text-white md:hidden">
-              <ArrowLeft size={20} />
-            </Link>
+            <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition text-white md:hidden"><ArrowLeft size={20} /></Link>
             <h2 className="text-xl font-bold text-white">Notifications</h2>
           </div>
           <button onClick={markAsRead} className="text-green-500 text-sm font-bold hover:underline">Mark all as read</button>
@@ -167,26 +141,18 @@ export default function NotificationsPage() {
             <div className="p-8 text-center text-gray-500">No notifications yet.</div>
           ) : (
             notifications.map((notif) => {
-              // Safe checks so the page doesn't break if a user is deleted
               const actorName = notif.actor?.full_name || "Someone";
               const actorUsername = notif.actor?.username || "user";
               const actorAvatar = notif.actor?.avatar_url || "/logo.png";
               
               return (
                 <Link 
-                  href={notif.type === 'message' ? `/messages?user=${actorUsername}` : notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
+                  href={notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
                   key={notif.id} 
                   className={`p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer ${!notif.is_read ? "bg-green-500/5" : ""}`}
-                  onClick={async () => {
-                    // When you click a specific notification, mark only THAT one as read
-                    if (!notif.is_read) {
-                      await supabase.from("notifications").update({ is_read: true }).eq("id", notif.id);
-                    }
-                  }}
+                  onClick={() => { if (!notif.is_read) supabase.from("notifications").update({ is_read: true }).eq("id", notif.id); }}
                 >
-                  <div className="w-10 flex justify-end pt-1">
-                    {getIcon(notif.type)}
-                  </div>
+                  <div className="w-10 flex justify-end pt-1">{getIcon(notif.type)}</div>
                   <div className="w-full">
                     <div className="flex items-center gap-2">
                       <img src={actorAvatar} alt="User" className="w-8 h-8 rounded-full object-cover" />
@@ -199,7 +165,6 @@ export default function NotificationsPage() {
                       {notif.type === 'reply' && "replied to your post."}
                       {notif.type === 'follow' && "followed you."}
                       {notif.type === 'repost' && "reposted your post."}
-                      {notif.type === 'message' && "sent you a message."}
                     </p>
                   </div>
                 </Link>
