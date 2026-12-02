@@ -7,7 +7,7 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// Tell Next.js 16 to bypass static generation for this route
+// Tells Next.js 16 to bypass static generation for this route
 export const instant = false;
 
 async function getPost(id: string) {
@@ -25,7 +25,7 @@ async function getPost(id: string) {
   return data;
 }
 
-// THIS CREATES THE RICH X-STYLE PREVIEW
+// THIS CREATES THE PREMIUM X-STYLE PREVIEW
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const resolvedParams = await params;
   const post = await getPost(resolvedParams.id);
@@ -37,6 +37,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const title = `${post.user_name} on KOKO`;
   const rawDescription = post.content || "Check out this post on KOKO!";
   const description = `${rawDescription} - Read more and join the conversation on KOKO, the new live social feed app.`;
+  
+  // Use the post image if it exists, otherwise use the KOKO logo
   const imageUrl = post.image_url || "https://koko-app-alpha.vercel.app/logo.png";
 
   return {
@@ -50,7 +52,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       type: "article",
     },
     twitter: {
-      card: "summary", 
+      // summary_large_image makes the preview huge and attractive like X
+      card: "summary_large_image", 
       title: title,
       description: description,
       images: [imageUrl],
@@ -76,6 +79,10 @@ async function PostContent({ id }: { id: string }) {
     );
   }
 
+  // Format the time exactly like X: "9:44 AM · Dec 2, 2026"
+  const timeString = new Date(post.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const dateString = new Date(post.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
   return (
     <div className="p-4 flex gap-3">
       <img src={post.avatar_url || "/logo.png"} alt="User" className="w-12 h-12 rounded-full object-cover bg-gray-700" />
@@ -85,11 +92,14 @@ async function PostContent({ id }: { id: string }) {
           <span className="text-gray-500">@{post.user_name.toLowerCase()}</span>
         </div>
         <p className="mt-2 text-xl leading-relaxed text-white whitespace-pre-wrap">{post.content}</p>
+        
         {post.image_url && (
-           <img src={post.image_url} alt="Post" className="mt-4 rounded-2xl border border-gray-800 w-full object-cover" />
+           <img src={post.image_url} alt="Post" className="mt-4 rounded-2xl border border-gray-800 w-full object-cover max-h-[500px]" />
         )}
+        
+        {/* X-Style Timestamp */}
         <div className="mt-4 text-gray-500 text-sm border-b border-gray-800 pb-4">
-          {new Date(post.created_at).toLocaleString()} · <span className="text-white font-bold">{post.views || 0}</span> Views
+          {timeString} · {dateString} · <span className="text-white font-bold">{post.views || 0}</span> Views
         </div>
         
         <div className="mt-4 flex justify-center">
