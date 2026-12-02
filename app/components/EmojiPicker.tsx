@@ -17,15 +17,18 @@ export default function EmojiButton({ onSelect }: { onSelect: (emoji: string) =>
       </button>
 
       {showPicker && (
-        <div className="absolute bottom-12 left-0 z-[100] shadow-2xl">
-          <EmojiPicker 
-            theme={Theme.DARK}
-            onEmojiClick={(emojiData: EmojiClickData) => {
-              onSelect(emojiData.emoji);
-              setShowPicker(false);
-            }}
-          />
-        </div>
+        <>
+          <div className="fixed inset-0 z-[90]" onClick={() => setShowPicker(false)}></div>
+          <div className="absolute top-12 left-0 z-[100] shadow-2xl">
+            <EmojiPicker 
+              theme={Theme.DARK}
+              onEmojiClick={(emojiData: EmojiClickData) => {
+                onSelect(emojiData.emoji);
+                setShowPicker(false);
+              }}
+            />
+          </div>
+        </>
       )}
     </div>
   );

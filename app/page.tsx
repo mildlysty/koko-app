@@ -6,7 +6,7 @@ import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import EmojiButton from "./components/EmojiPicker"; // <-- CRITICAL IMPORT ADDED
+import EmojiButton from "./components/EmojiPicker";
 
 const formatNumber = (num: number) => {
   if (!num) return "";
@@ -36,11 +36,13 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
 
 export default function HomePage() {
   const [posts, setPosts] = useState<any[]>([]);
+  const [newPostsCount, setNewPostsCount] = useState(0); // X-Style Banner Count
   const [newPost, setNewPost] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isPosting, setIsPosting] = useState(false);
   
+  // PAGINATION
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -83,8 +85,9 @@ export default function HomePage() {
     fetchPosts(true); 
 
     const channel = supabase.channel(`user-realtime-${userId}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
-        if (page === 0) setPosts(prev => [payload.new, ...prev]);
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, () => {
+        // Instead of injecting it automatically, increment the banner count
+        setNewPostsCount(prev => prev + 1);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts(true))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts(true))
@@ -101,6 +104,7 @@ export default function HomePage() {
     return () => { supabase.removeChannel(channel); };
   }, [userId, page]); 
 
+  // INFINITE SCROLL OBSERVER
   useEffect(() => {
     const observer = new IntersectionObserver(
       entries => {
@@ -145,6 +149,7 @@ export default function HomePage() {
     if (reset) {
       setPage(0);
       setHasMore(true);
+      setNewPostsCount(0); // Clear the banner when we reload
     } else {
       setLoadingMore(true);
     }
@@ -368,7 +373,7 @@ export default function HomePage() {
 
           <div className="p-4 border-b border-gray-800 flex gap-3">
             <img src={userProfile?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700 flex-shrink-0" />
-            <div className="w-full flex flex-col">
+            <div className="w-full flex flex-col relative">
               <textarea value={newPost} onChange={(e) => setNewPost(e.target.value)} placeholder="What's happening?!" className="bg-transparent w-full outline-none text-xl placeholder-gray-600 py-2 resize-none text-white" rows={2} maxLength={280} />
               {imagePreview && (
                 <div className="relative mt-2 rounded-2xl overflow-hidden border border-gray-800">
@@ -389,6 +394,16 @@ export default function HomePage() {
               </div>
             </div>
           </div>
+
+          {/* X-STYLE "NEW POSTS" BANNER */}
+          {newPostsCount > 0 && (
+            <button 
+              onClick={() => fetchPosts(true)} 
+              className="w-full text-center py-3 text-green-500 font-bold hover:bg-gray-900 transition border-b border-gray-800"
+            >
+              Show {newPostsCount} {newPostsCount === 1 ? 'post' : 'posts'}
+            </button>
+          )}
 
           {/* Feed Posts */}
           {loading ? (
@@ -527,7 +542,7 @@ export default function HomePage() {
             </div>
             <div className="flex gap-3 border-t border-gray-800 pt-4">
               <img src={userProfile?.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
-              <div className="w-full">
+              <div className="w-full relative">
                 <textarea value={newReply} onChange={e => setNewReply(e.target.value)} placeholder="Post your reply" className="w-full bg-transparent outline-none text-white resize-none" rows={2} />
                 <div className="flex justify-between items-center mt-2">
                   <EmojiButton onSelect={(emoji) => setNewReply(prev => prev + emoji)} />
