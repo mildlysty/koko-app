@@ -23,12 +23,15 @@ function MessagesContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const targetUsername = searchParams.get('user');
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  
+  // Ref for the scrollable container
+  const chatContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     init();
   }, []);
 
+  // Listen for new messages globally to update the Inbox
   useEffect(() => {
     if (!currentUser) return;
 
@@ -55,6 +58,7 @@ function MessagesContent() {
     return () => { supabase.removeChannel(inboxChannel); };
   }, [currentUser, selectedUser]);
 
+  // Listen for Read receipts
   useEffect(() => {
     if (!selectedUser || !currentUser) return;
     const readChannel = supabase.channel('read-receipts')
@@ -66,6 +70,7 @@ function MessagesContent() {
     return () => { supabase.removeChannel(readChannel); };
   }, [selectedUser, currentUser]);
 
+  // PRESENCE & TYPING INDICATORS
   useEffect(() => {
     if (!currentUser || !selectedUser) return;
 
@@ -131,7 +136,14 @@ function MessagesContent() {
       .from("messages").select("*")
       .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${currentUser.id})`)
       .order("created_at", { ascending: true });
-    if (data) { setMessages(data); scrollToBottom(); }
+      
+    if (data) { 
+      setMessages(data); 
+      // Wait for React to render the messages, then scroll to bottom instantly
+      setTimeout(() => {
+        scrollToBottom(false); // false = instant jump on load
+      }, 50);
+    }
   };
 
   useEffect(() => {
@@ -146,8 +158,14 @@ function MessagesContent() {
     await supabase.from("notifications").update({ is_read: true }).eq("user_id", currentUser.id).eq("actor_id", otherUserId).eq("type", "message");
   };
 
-  const scrollToBottom = () => {
-    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+  const scrollToBottom = (smooth = true) => {
+    if (chatContainerRef.current) {
+      const { scrollHeight, clientHeight } = chatContainerRef.current;
+      chatContainerRef.current.scrollTo({
+        top: scrollHeight - clientHeight,
+        behavior: smooth ? "smooth" : "auto"
+      });
+    }
   };
 
   const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -190,17 +208,17 @@ function MessagesContent() {
   }).filter(p => p.username.toLowerCase().includes(searchQuery.toLowerCase()));
 
   return (
-    <div className="flex justify-center mx-auto min-h-screen max-w-[1265px] w-full bg-black">
+    <div className="flex justify-center mx-auto h-screen max-h-screen max-w-[1265px] w-full bg-black overflow-hidden">
       <Toaster position="bottom-left" richColors />
       
       {/* LEFT SIDEBAR: CHAT LIST */}
-      <div className={`w-full md:w-[380px] border-r border-gray-800 flex-shrink-0 flex flex-col ${selectedUser ? 'hidden md:flex' : 'flex'}`}>
-        <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4">
+      <div className={`w-full md:w-[380px] border-r border-gray-800 flex-shrink-0 flex flex-col h-full ${selectedUser ? 'hidden md:flex' : 'flex'}`}>
+        <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4 flex-shrink-0">
           <Link href="/" className="hover:bg-gray-800 p-2 rounded-full transition"><ArrowLeft size={20} className="text-white" /></Link>
           <h2 className="text-xl font-bold text-white">Messages</h2>
         </header>
 
-        <div className="p-3 border-b border-gray-800">
+        <div className="p-3 border-b border-gray-800 flex-shrink-0">
           <div className="relative">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500" size={18} />
             <input type="text" placeholder="Search Direct Messages" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full bg-gray-900 rounded-full py-2 pl-10 pr-4 text-sm text-white outline-none focus:ring-1 focus:ring-green-500" />
@@ -233,10 +251,11 @@ function MessagesContent() {
       </div>
 
       {/* RIGHT SIDEBAR: CHAT WINDOW */}
-      <div className={`flex-1 flex flex-col border-r border-gray-800 ${!selectedUser ? 'hidden md:flex' : 'flex'}`}>
+      <div className={`flex-1 flex flex-col h-full ${!selectedUser ? 'hidden md:flex' : 'flex'}`}>
         {selectedUser ? (
           <>
-            <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4">
+            {/* CHAT HEADER */}
+            <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4 flex-shrink-0">
               <button onClick={() => setSelectedUser(null)} className="md:hidden text-white"><ArrowLeft size={20} /></button>
               <div className="relative">
                 <img src={selectedUser.avatar_url || "/logo.png"} alt="User" className="w-8 h-8 rounded-full object-cover bg-gray-700" />
@@ -250,7 +269,8 @@ function MessagesContent() {
               </div>
             </header>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* SCROLLABLE CHAT MESSAGES */}
+            <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 space-y-4">
               {messages.map((msg, index) => {
                 const isMe = msg.sender_id === currentUser.id;
                 return (
@@ -266,10 +286,10 @@ function MessagesContent() {
                   </div>
                 );
               })}
-              <div ref={messagesEndRef} />
             </div>
 
-            <form onSubmit={sendMessage} className="p-4 border-t border-gray-800 bg-black">
+            {/* MESSAGE INPUT */}
+            <form onSubmit={sendMessage} className="p-4 border-t border-gray-800 bg-black flex-shrink-0">
               <div className="flex gap-2">
                 <input 
                   type="text" 

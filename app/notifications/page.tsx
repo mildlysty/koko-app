@@ -13,7 +13,6 @@ export default function NotificationsPage() {
   const [userProfile, setUserProfile] = useState<any>(null);
   
   const [unreadCount, setUnreadCount] = useState(0);
-  const [unreadMessages, setUnreadMessages] = useState(0);
   const router = useRouter();
 
   useEffect(() => {
@@ -25,9 +24,6 @@ export default function NotificationsPage() {
 
     const channel = supabase.channel('live-notifications-page')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
-        fetchNotifications();
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
         fetchNotifications();
       })
       .subscribe();
@@ -43,14 +39,15 @@ export default function NotificationsPage() {
     const { data: profile } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
     if (profile) setUserProfile(profile);
 
-    fetchNotifications();
+    await fetchNotifications();
+    await markAsRead(); // AUTO READ ON LOAD
   };
 
   const fetchNotifications = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
 
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from("notifications")
       .select(`
         *,
@@ -58,8 +55,6 @@ export default function NotificationsPage() {
       `)
       .eq("user_id", session.user.id)
       .order("created_at", { ascending: false });
-
-    if (error) console.error("Error fetching notifications:", error);
 
     if (data) {
       setNotifications(data);
@@ -145,6 +140,7 @@ export default function NotificationsPage() {
             <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition text-white md:hidden"><ArrowLeft size={20} /></Link>
             <h2 className="text-xl font-bold text-white">Notifications</h2>
           </div>
+          {/* Button is now optional since it auto-reads, but nice to have for manual refresh */}
           <button onClick={markAsRead} className="text-green-500 text-sm font-bold hover:underline">Mark all as read</button>
         </div>
 
@@ -162,7 +158,6 @@ export default function NotificationsPage() {
                   href={notif.type === 'message' ? `/messages?user=${actorUsername}` : notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
                   key={notif.id} 
                   className={`p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer ${!notif.is_read ? "bg-green-500/5" : ""}`}
-                  onClick={() => { if (!notif.is_read) supabase.from("notifications").update({ is_read: true }).eq("id", notif.id); }}
                 >
                   <div className="w-10 flex justify-end pt-1">{getIcon(notif.type)}</div>
                   <div className="w-full">
