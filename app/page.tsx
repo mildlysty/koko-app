@@ -188,14 +188,15 @@ export default function HomePage() {
     setIsReplying(true);
     await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
     
-    // Create Notification for Reply
+    // FIXED: Notification Insert for Reply
     if (replyingTo.user_id !== userId) {
-      await supabase.from("notifications").insert([{ 
+      const { error } = await supabase.from("notifications").insert([{ 
         user_id: replyingTo.user_id, 
         actor_id: userId, 
         type: 'reply', 
         post_id: replyingTo.id 
       }]);
+      if (error) console.log("Notification Error:", error.message);
     }
     
     setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
@@ -209,14 +210,16 @@ export default function HomePage() {
     if (isLikedByMe) await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     else {
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
-      // Create Notification for Like
+      
+      // FIXED: Notification Insert for Like
       if (post.user_id !== userId) {
-        await supabase.from("notifications").insert([{ 
+        const { error } = await supabase.from("notifications").insert([{ 
           user_id: post.user_id, 
           actor_id: userId, 
           type: 'like', 
           post_id: post.id 
         }]);
+        if (error) console.log("Notification Error:", error.message);
       }
     }
   };
@@ -228,14 +231,16 @@ export default function HomePage() {
     if (isRepostedByMe) await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
     else { 
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
-      // Create Notification for Repost
+      
+      // FIXED: Notification Insert for Repost
       if (post.user_id !== userId) {
-        await supabase.from("notifications").insert([{ 
+        const { error } = await supabase.from("notifications").insert([{ 
           user_id: post.user_id, 
           actor_id: userId, 
           type: 'repost', 
           post_id: post.id 
         }]);
+        if (error) console.log("Notification Error:", error.message);
       }
       toast.success("Reposted!"); 
     }
@@ -303,7 +308,6 @@ export default function HomePage() {
               <Link href="/" className="p-3 bg-gray-900 text-green-500 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 w-fit lg:w-full transition"><HomeIcon size={26} /> <span className="hidden lg:block">Home</span></Link>
               <Link href="/explore" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Search size={26} /> <span className="hidden lg:block">Explore</span></Link>
               
-              {/* UPDATED NOTIFICATIONS LINK */}
               <Link href="/notifications" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                 <div className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-5 h-5 flex items-center justify-center rounded-full">{unreadCount}</span>}</div>
                 <span className="hidden lg:block">Notifications</span>
