@@ -91,7 +91,10 @@ export default function HomePage() {
     fetchPosts();
 
     const channel = supabase.channel('realtime-feed')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
+        console.log("REALTIME POST:", payload);
+        fetchPosts();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
@@ -108,9 +111,12 @@ export default function HomePage() {
           if (newNotif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
         }
       })
-      .subscribe();
+      .subscribe((status) => {
+        // THIS WILL TELL US IF SUPABASE IS CONNECTED
+        console.log("REALTIME STATUS:", status);
+      });
 
-    // Poll for impressions every 5 seconds
+    // Poll for impressions every 5 seconds (Fallback)
     const interval = setInterval(async () => {
       const { data } = await supabase.from("posts").select("id, views");
       if (data) {
@@ -142,7 +148,6 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
-    // Correctly fetch the reply count
     const { data } = await supabase.from("posts").select(`*, likes (user_id), replies (count), reposts (user_id)`).order("created_at", { ascending: false });
     if (data) {
       setPosts(data);
