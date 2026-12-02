@@ -80,7 +80,6 @@ export default function HomePage() {
   const [showNotifications, setShowNotifications] = useState(false);
   const unreadCount = notifications.filter(n => !n.is_read).length;
   
-  // Reply Modal States
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [newReply, setNewReply] = useState("");
@@ -92,7 +91,6 @@ export default function HomePage() {
   useEffect(() => {
     checkUser(); fetchPosts();
     
-    // SMOOTH REAL-TIME LISTENER
     const channel = supabase.channel('realtime-posts')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, (payload) => {
         setPosts(prev => [payload.new, ...prev]);
@@ -204,7 +202,6 @@ export default function HomePage() {
     setIsPosting(false);
   };
 
-  // --- MISSING FUNCTIONS ADDED HERE ---
   const openReplyModal = async (post: any) => { 
     setReplyingTo(post); 
     fetchReplies(post.id); 
@@ -220,7 +217,6 @@ export default function HomePage() {
     setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
     setIsReplying(false);
   };
-  // ------------------------------------
 
   const handleLike = async (post: any, isLikedByMe: boolean) => {
     if (!userId) return;
@@ -511,4 +507,4 @@ export default function HomePage() {
       )}
 
       {/* MOBILE BOTTOM NAV */}
-      <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p
+      <nav className="md:hidden fixed bottom-
