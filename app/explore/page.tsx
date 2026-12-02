@@ -19,14 +19,12 @@ function ExploreContent() {
   const urlTag = searchParams.get('tag');
 
   useEffect(() => {
-    // If we came from clicking a trend on the home page (e.g., ?tag=trending)
     if (urlTag) {
       setSearchQuery(`#${urlTag}`);
     }
     init();
   }, [urlTag]);
 
-  // Debounce the search
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
       if (searchQuery.trim()) {
@@ -47,27 +45,36 @@ function ExploreContent() {
 
   const performSearch = async (query: string) => {
     setLoading(true);
-    
-    // Clean the query for user search (remove the # symbol)
-    const cleanUserQuery = query.replace('#', '');
-    
-    // 1. Search Users (Only if it's NOT a hashtag search)
+    const cleanQuery = query.replace('#', '').trim();
+
+    // 1. Search Users
     if (!query.startsWith('#')) {
       const { data: profileData } = await supabase
         .from('profiles')
         .select('*')
-        .or(`username.ilike.%${cleanUserQuery}%,full_name.ilike.%${cleanUserQuery}%`)
+        .or(`username.ilike.%${cleanQuery}%,full_name.ilike.%${cleanQuery}%`)
         .limit(5);
       if (profileData) setProfiles(profileData);
     } else {
-      setProfiles([]); // Don't show users if searching for a hashtag
+      setProfiles([]);
     }
 
-    // 2. Search Posts
-    const { data: postData } = await supabase
+    // 2. Search Posts (Smarter Logic)
+    // We split the search query by spaces so "Reserch paper" becomes "Reserch" OR "paper"
+    const searchWords = cleanQuery.split(' ').filter(word => word.length > 0);
+    
+    let postQuery = supabase
       .from('posts')
-      .select(`*, likes (user_id), replies (id), reposts (user_id)`)
-      .ilike('content', `%${query}%`) // Search for the exact text (e.g., %#trending%)
+      .select(`*, likes (user_id), replies (id), reposts (user_id)`);
+
+    if (searchWords.length > 0) {
+      // Create a filter that checks if the content contains ANY of the words
+      // For example: content.ilike.%Reserch%,content.ilike.%paper%
+      const orConditions = searchWords.map(word => `content.ilike.%${word}%`).join(',');
+      postQuery = postQuery.or(orConditions);
+    }
+
+    const { data: postData } = await postQuery
       .order('created_at', { ascending: false })
       .limit(20);
 
@@ -188,7 +195,7 @@ function ExploreContent() {
           </div>
         )}
 
-        {/* DEFAULT STATE (When search is empty) */}
+        {/* DEFAULT STATE */}
         {!isSearching && (
           <div className="p-8 text-center text-gray-500 mt-10">
             <Search size={48} className="mx-auto mb-4 opacity-50" />
