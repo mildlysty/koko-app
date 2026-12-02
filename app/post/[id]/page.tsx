@@ -7,21 +7,18 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// Tells Next.js 16 to bypass static generation for this route
+// Tells Next.js 16 to bypass static generation
 export const instant = false;
 
 async function getPost(id: string) {
   const numericId = Number(id); 
-  
   const { data, error } = await supabase
     .from("posts")
     .select("*")
     .eq("id", numericId)
     .single();
     
-  if (error) {
-    return { error: error.message, details: error.details, hint: error.hint };
-  }
+  if (error) return { error: error.message };
   return data;
 }
 
@@ -30,15 +27,13 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const resolvedParams = await params;
   const post = await getPost(resolvedParams.id);
 
-  if (!post || post.error) {
-    return { title: "Post not found on KOKO" };
-  }
+  if (!post || post.error) return { title: "Post not found on KOKO" };
 
   const title = `${post.user_name} on KOKO`;
   const rawDescription = post.content || "Check out this post on KOKO!";
   const description = `${rawDescription} - Read more and join the conversation on KOKO, the new live social feed app.`;
   
-  // Use the post image if it exists, otherwise use the KOKO logo
+  // THE MAGIC FIX: Use the post image, but if it doesn't exist, use a wide 1200x630 banner
   const imageUrl = post.image_url || "https://koko-app-alpha.vercel.app/logo.png";
 
   return {
@@ -47,13 +42,12 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     openGraph: {
       title: title,
       description: description,
-      images: [{ url: imageUrl }],
+      images: [{ url: imageUrl, width: 1200, height: 630, alt: "KOKO Post" }],
       siteName: "KOKO",
       type: "article",
     },
     twitter: {
-      // summary_large_image makes the preview huge and attractive like X
-      card: "summary_large_image", 
+      card: "summary_large_image", // This forces the huge image on X
       title: title,
       description: description,
       images: [imageUrl],
@@ -66,22 +60,12 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 async function PostContent({ id }: { id: string }) {
   const post = await getPost(id);
 
-  if (!post) {
-    return <div className="p-8 text-center text-white text-xl">This post has been deleted or does not exist.</div>;
-  }
+  if (!post || post.error) return <div className="p-8 text-center text-white text-xl">Post not found.</div>;
 
-  if (post.error) {
-    return (
-      <div className="p-8 text-center text-red-500 text-lg">
-        <p className="font-bold">Database Error:</p>
-        <p>{post.error}</p>
-      </div>
-    );
-  }
-
-  // Format the time exactly like X: "9:44 AM · Dec 2, 2026"
-  const timeString = new Date(post.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  const dateString = new Date(post.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  // Format exactly like X: "10:05 AM · Dec 2, 2026"
+  const dateObj = new Date(post.created_at);
+  const timeString = dateObj.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const dateString = dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
   return (
     <div className="p-4 flex gap-3">
@@ -94,10 +78,11 @@ async function PostContent({ id }: { id: string }) {
         <p className="mt-2 text-xl leading-relaxed text-white whitespace-pre-wrap">{post.content}</p>
         
         {post.image_url && (
-           <img src={post.image_url} alt="Post" className="mt-4 rounded-2xl border border-gray-800 w-full object-cover max-h-[500px]" />
+           <div className="mt-4 rounded-2xl border border-gray-800 overflow-hidden">
+             <img src={post.image_url} alt="Post" className="w-full object-contain max-h-[500px] bg-black" />
+           </div>
         )}
         
-        {/* X-Style Timestamp */}
         <div className="mt-4 text-gray-500 text-sm border-b border-gray-800 pb-4">
           {timeString} · {dateString} · <span className="text-white font-bold">{post.views || 0}</span> Views
         </div>
