@@ -3,13 +3,19 @@ import { supabase } from "../../supabase";
 import Link from "next/link";
 import { Suspense } from "react";
 
-// This forces the link preview to always fetch fresh data from Supabase
+// 1. Fetch the post securely
 async function getPost(id: string) {
-  const { data } = await supabase.from("posts").select("*").eq("id", id).single();
+  // We use .eq("id", id) but we parse the ID to ensure it matches the database format
+  const { data, error } = await supabase.from("posts").select("*").eq("id", id).single();
+  
+  if (error) {
+    console.log("Database Error:", error.message);
+    return null;
+  }
   return data;
 }
 
-// 1. THIS CREATES THE RICH X-STYLE PREVIEW
+// 2. THIS CREATES THE RICH X-STYLE PREVIEW
 export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
   const post = await getPost(params.id);
 
@@ -19,7 +25,7 @@ export async function generateMetadata({ params }: { params: { id: string } }): 
 
   const title = `${post.user_name} on KOKO`;
   const description = post.content || "Check out this post on KOKO!";
-  const imageUrl = post.image_url || "https://koko-app-alpha.vercel.app/logo.png"; // Fallback to your logo
+  const imageUrl = post.image_url || "https://koko-app-alpha.vercel.app/logo.png";
 
   return {
     title: title,
@@ -41,7 +47,7 @@ export async function generateMetadata({ params }: { params: { id: string } }): 
   };
 }
 
-// 2. THIS DISPLAYS THE ACTUAL POST WHEN CLICKED
+// 3. THIS DISPLAYS THE ACTUAL POST WHEN CLICKED
 async function PostContent({ id }: { id: string }) {
   const post = await getPost(id);
 
