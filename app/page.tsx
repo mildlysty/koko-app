@@ -90,14 +90,12 @@ export default function HomePage() {
     checkUser(); 
     fetchPosts();
 
-    // 1. Live Updates for new posts, likes, replies
     const channel = supabase.channel('realtime-feed')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       
-      // 2. Popup Notifications
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
         const newNotif = payload.new as any;
         if (newNotif.user_id === userId) {
@@ -107,11 +105,12 @@ export default function HomePage() {
           if (newNotif.type === 'like') toast(`${actorName} liked your post`, { icon: '❤️' });
           if (newNotif.type === 'reply') toast(`${actorName} replied to your post`, { icon: '💬' });
           if (newNotif.type === 'repost') toast(`${actorName} reposted your post`, { icon: '🔁' });
+          if (newNotif.type === 'follow') toast(`${actorName} followed you`, { icon: '👤' });
         }
       })
       .subscribe();
 
-    // 3. Polling for Impressions (Like X does)
+    // Poll for impressions every 5 seconds
     const interval = setInterval(async () => {
       const { data } = await supabase.from("posts").select("id, views");
       if (data) {
@@ -120,12 +119,9 @@ export default function HomePage() {
           return dbPost ? { ...p, views: dbPost.views } : p;
         }));
       }
-    }, 5000); // Updates every 5 seconds
+    }, 5000);
 
-    return () => { 
-      supabase.removeChannel(channel); 
-      clearInterval(interval);
-    };
+    return () => { supabase.removeChannel(channel); clearInterval(interval); };
   }, [replyingTo, userId]); 
 
   const checkUser = async () => {
@@ -146,6 +142,7 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
+    // Correctly fetch the reply count
     const { data } = await supabase.from("posts").select(`*, likes (user_id), replies (count), reposts (user_id)`).order("created_at", { ascending: false });
     if (data) {
       setPosts(data);
@@ -217,7 +214,6 @@ export default function HomePage() {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
     
-    // Insert Reply (The trigger in Step 1 will automatically create the notification!)
     await supabase.from("replies").insert([{ 
       post_id: replyingTo.id, 
       user_id: userId, 
@@ -239,7 +235,6 @@ export default function HomePage() {
     if (isLikedByMe) {
       await supabase.from("likes").delete().match({ post_id: post.id, user_id: userId });
     } else {
-      // The trigger in Step 1 will automatically create the notification!
       await supabase.from("likes").insert([{ post_id: post.id, user_id: userId }]);
     }
   };
@@ -253,7 +248,6 @@ export default function HomePage() {
     if (isRepostedByMe) {
       await supabase.from("reposts").delete().match({ post_id: post.id, user_id: userId });
     } else { 
-      // The trigger in Step 1 will automatically create the notification!
       await supabase.from("reposts").insert([{ post_id: post.id, user_id: userId }]); 
       toast.success("Reposted!"); 
     }
