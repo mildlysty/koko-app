@@ -90,19 +90,24 @@ export default function HomePage() {
     checkUser(); 
     fetchPosts();
 
-    // Listen to ALL realtime changes
-    const channel = supabase.channel('schema-db-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => fetchPosts())
+    const channel = supabase.channel('realtime-feed')
+      // Listen to ANY change on posts (creates, updates for views, deletes)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          setPosts(prev => [payload.new, ...prev]);
+        } else if (payload.eventType === 'UPDATE') {
+          // Live Impression Update
+          setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
+        }
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
         const newNotif = payload.new as any;
         
-        // If the notification is for YOU, show a toast popup
         if (newNotif.user_id === userId) {
           fetchNotifications();
-          
           const { data: actor } = await supabase.from('profiles').select('full_name').eq('id', newNotif.actor_id).single();
           const actorName = actor?.full_name || "Someone";
 
@@ -115,7 +120,7 @@ export default function HomePage() {
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
-  }, [replyingTo]); // Removed userId from dependencies to prevent reconnects
+  }, [replyingTo, userId]); 
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -205,13 +210,27 @@ export default function HomePage() {
   const handleReply = async () => {
     if (!newReply.trim() || !replyingTo || !userProfile || !userId) return;
     setIsReplying(true);
-    await supabase.from("replies").insert([{ post_id: replyingTo.id, user_id: userId, content: newReply, user_name: userProfile.username, avatar_url: userProfile.avatar_url }]);
     
-    if (replyingTo.user_id !== userId) {
-      await supabase.from("notifications").insert([{ user_id: replyingTo.user_id, actor_id: userId, type: 'reply', post_id: replyingTo.id }]);
+    // Insert Reply
+    const { error } = await supabase.from("replies").insert([{ 
+      post_id: replyingTo.id, 
+      user_id: userId, 
+      content: newReply, 
+      user_name: userProfile.username, 
+      avatar_url: userProfile.avatar_url 
+    }]);
+
+    // Insert Notification
+    if (!error && replyingTo.user_id !== userId) {
+      await supabase.from("notifications").insert([{ 
+        user_id: replyingTo.user_id, 
+        actor_id: userId, 
+        type: 'reply', 
+        post_id: replyingTo.id 
+      }]);
     }
     
-    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id);
+    setNewReply(""); toast.success("Replied!"); fetchReplies(replyingTo.id); fetchPosts();
     setIsReplying(false);
   };
 
@@ -219,7 +238,6 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     
-    // Optimistic UI Update (Instant visual change)
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, likes: isLikedByMe ? p.likes.filter((l: any) => l.user_id !== userId) : [...p.likes, { user_id: userId }] } : p));
     
     if (isLikedByMe) {
@@ -236,7 +254,6 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     if (!userId) return;
     
-    // Optimistic UI Update (Instant visual change)
     setPosts(prev => prev.map(p => p.id === post.id ? { ...p, reposts: isRepostedByMe ? p.reposts.filter((r: any) => r.user_id !== userId) : [...p.reposts, { user_id: userId }] } : p));
     
     if (isRepostedByMe) {
