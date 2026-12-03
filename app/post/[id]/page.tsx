@@ -3,10 +3,51 @@
 import { useState, useEffect, Suspense } from "react";
 import { supabase } from "../../supabase";
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, Heart, Repeat, Share, BarChart2, Mail, Send, X, Copy } from "lucide-react"; // Added X and Copy
+import { ArrowLeft, Heart, Repeat, Share, BarChart2, Mail, Send, X, Copy } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import EmojiButton from "../../components/EmojiPicker";
+
+// --- ADDED THIS IMPORT FOR THE PREVIEW ---
+import { Metadata } from "next";
+import { createClient } from "@supabase/supabase-js";
+
+// --- ADDED THIS FUNCTION FOR X-STYLE PREVIEWS ---
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+const supabaseServer = createClient(supabaseUrl, supabaseAnonKey);
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const resolvedParams = await params;
+  const postId = Number(resolvedParams.id);
+  
+  const { data: post } = await supabaseServer.from("posts").select("content, user_name, image_url").eq("id", postId).single();
+
+  if (!post) return { title: "Post not found on KOKO" };
+
+  const title = `${post.user_name} on KOKO`;
+  const description = post.content || "Check out this post on KOKO!";
+  const imageUrl = post.image_url || "https://koko-app-alpha.vercel.app/logo.png";
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      images: [{ url: imageUrl, width: 1200, height: 630, alt: "KOKO Post" }],
+      siteName: "KOKO",
+      type: "article",
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [imageUrl],
+    },
+  };
+}
+// ------------------------------------------------
 
 function PostDetailsContent() {
   const params = useParams();
@@ -20,7 +61,6 @@ function PostDetailsContent() {
   const [loading, setLoading] = useState(true);
   const [isReplying, setIsReplying] = useState(false);
   
-  // SHARE MODAL STATE
   const [showShareModal, setShowShareModal] = useState(false);
 
   useEffect(() => {
@@ -72,7 +112,6 @@ function PostDetailsContent() {
     toast.success("Reply posted!");
   };
 
-  // --- SHARE FUNCTIONS ---
   const postUrl = typeof window !== 'undefined' ? window.location.href : '';
 
   const copyLink = () => {
@@ -108,7 +147,6 @@ function PostDetailsContent() {
         <h2 className="text-xl font-bold text-white">Post</h2>
       </div>
 
-      {/* MAIN POST */}
       <div className="p-4 border-b border-gray-800 flex gap-3">
         <img src={post.avatar_url || "/logo.png"} alt="User" className="w-12 h-12 rounded-full object-cover bg-gray-700" />
         <div className="w-full">
@@ -132,7 +170,6 @@ function PostDetailsContent() {
             <div className={`flex items-center gap-1 ${isLikedByMe ? "text-pink-500" : ""}`}><Heart size={20} fill={isLikedByMe ? "currentColor" : "none"}/> <span>{post.likes?.length || 0}</span></div>
             <BarChart2 size={20}/>
             
-            {/* SHARE BUTTON WITH MODAL TRIGGER */}
             <button onClick={() => setShowShareModal(true)} className="hover:text-blue-400 transition cursor-pointer">
               <Share size={20}/>
             </button>
@@ -141,7 +178,6 @@ function PostDetailsContent() {
         </div>
       </div>
 
-      {/* REPLY BOX */}
       <div className="p-4 border-b border-gray-800 flex gap-3">
         <img src={currentUser?.user_metadata?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
         <div className="w-full">
@@ -163,7 +199,6 @@ function PostDetailsContent() {
         </div>
       </div>
 
-      {/* REPLIES LIST */}
       <div>
         {replies.map(reply => (
           <div key={reply.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition">
@@ -179,7 +214,6 @@ function PostDetailsContent() {
         ))}
       </div>
 
-      {/* --- SHARE MODAL --- */}
       {showShareModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4" onClick={() => setShowShareModal(false)}>
           <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-sm shadow-2xl p-6" onClick={(e) => e.stopPropagation()}>
