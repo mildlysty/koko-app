@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, Loader2 } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, Loader2, Smile } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
-import EmojiButton from "./components/EmojiButton"; // 🔥 Emoji Button Import
+import EmojiPicker, { EmojiClickData, Theme } from 'emoji-picker-react'; // 🔥 Emoji Picker imported directly
 
 const formatNumber = (num: number) => {
   if (!num) return "";
@@ -55,6 +55,38 @@ const LinkPreview = ({ url }: { url: string }) => {
   );
 };
 
+// 🔥 Emoji Button Component built directly into the file
+const EmojiButton = ({ onSelect }: { onSelect: (emoji: string) => void }) => {
+  const [showPicker, setShowPicker] = useState(false);
+
+  return (
+    <div className="relative">
+      <button 
+        type="button"
+        onClick={() => setShowPicker(!showPicker)} 
+        className="hover:bg-green-500/10 p-2 rounded-full transition text-green-500"
+      >
+        <Smile size={20} />
+      </button>
+
+      {showPicker && (
+        <>
+          <div className="fixed inset-0 z-[90]" onClick={() => setShowPicker(false)}></div>
+          <div className="absolute top-12 left-0 z-[100] shadow-2xl">
+            <EmojiPicker 
+              theme={Theme.DARK}
+              onEmojiClick={(emojiData: EmojiClickData) => {
+                onSelect(emojiData.emoji);
+                setShowPicker(false);
+              }}
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 export default function HomePage() {
   const [posts, setPosts] = useState<any[]>([]);
   const [newPost, setNewPost] = useState("");
@@ -92,7 +124,7 @@ export default function HomePage() {
 
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null); // 🔥 Ref for Emoji insertion
+  const textareaRef = useRef<HTMLTextAreaElement>(null); 
 
   const observerTarget = useRef(null);
   
@@ -482,7 +514,6 @@ export default function HomePage() {
           <div className="p-4 border-b border-gray-800 flex gap-3">
             <img src={userProfile?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700 flex-shrink-0" />
             <div className="w-full flex flex-col">
-              {/* 🔥 TEXTAREA WITH REF FOR EMOJIS */}
               <textarea 
                 ref={textareaRef}
                 value={newPost} 
@@ -505,7 +536,6 @@ export default function HomePage() {
                   <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleImageChange} />
                   <button onClick={() => fileInputRef.current?.click()} className="hover:bg-green-500/10 p-2 rounded-full transition"><ImageIcon size={20} /></button>
                   
-                  {/* 🔥 EMOJI BUTTON COMPONENT */}
                   <EmojiButton 
                     onSelect={(emoji) => {
                       const textarea = textareaRef.current;
