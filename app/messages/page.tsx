@@ -1,9 +1,10 @@
+
 "use client";
 
-import { useState, useEffect, useRef, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense, useCallback } from "react";
 import { supabase } from "../supabase";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Send, Search, ArrowLeft, CheckCheck } from "lucide-react";
+import { Send, Search, ArrowLeft, CheckCheck, MessageCircle } from "lucide-react";
 import Link from "next/link";
 import { toast, Toaster } from "sonner";
 
@@ -14,23 +15,101 @@ function MessagesContent() {
   const [messages, setMessages] = useState<any[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [latestMessages, setLatestMessages] = useState<{
-    [key: string]: any;
-  }>({});
-
+  const [latestMessages, setLatestMessages] = useState<{ [key: string]: any }>({});
   const [isTyping, setIsTyping] = useState(false);
   const [isOnline, setIsOnline] = useState(false);
+  const [unreadMessageCount, setUnreadMessageCount] = useState(0);
 
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const chatContainerRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
   const targetUsername = searchParams.get("user");
 
-  const chatContainerRef = useRef<HTMLDivElement>(null);
+  // Get unread message count
+  const fetchUnreadMessageCount = useCallback(async () => {
+    if (!currentUser) return;
 
+    const { count, error } = await supabase
+      .from("messages")
+      .select("*", { count: "exact", head: true })
+      .eq("receiver_id", currentUser.id)
+      .eq("is_read", false);
+
+    if (error) {
+      console.error("Unread count error:", error);
+      return;
+    }
+
+    setUnreadMessageCount(count || 0);
+  }, [currentUser]);
+
+  // Initialize account
   useEffect(() => {
+    const init = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session) {
+        router.push("/login");
+        return;
+      }
+
+      setCurrentUser(session.user);
+
+      const { data } = await supabase
+        .from("profiles")
+        .select("*")
+        .neq("id", session.user.id);
+
+      if (data) {
+        setProfiles(data);
+
+        if (targetUsername) {
+          const foundUser = data.find(
+            (p) => p.username === targetUsername
+          );
+
+          if (foundUser) setSelectedUser(foundUser);
+        }
+      }
+
+      const { data: allMsgs } = await supabase
+        .from("messages")
+        .select("*")
+        .or(
+          `sender_id.eq.${session.user.id},receiver_id.eq.${session.user.id}`
+        )
+        .order("created_at", { ascending: false });
+
+      if (allMsgs) {
+        const latestMap: any = {};
+
+        allMsgs.forEach((msg) => {
+          const otherId =
+            msg.sender_id === session.user.id
+              ? msg.receiver_id
+              : msg.sender_id;
+
+          if (!latestMap[otherId]) {
+            latestMap[otherId] = msg;
+          }
+        });
+
+        setLatestMessages(latestMap);
+      }
+    };
+
     init();
-  }, []);
+  }, [router, targetUsername]);
+
+  // Load unread count
+  useEffect(() => {
+    if (currentUser) {
+      fetchUnreadMessageCount();
+    }
+  }, [currentUser, fetchUnreadMessageCount]);
 
   // Delete messages older than 7 days
   useEffect(() => {
@@ -40,24 +119,106 @@ function MessagesContent() {
       const sevenDaysAgo = new Date();
       sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
-      await supabase
+      const { error } = await supabase
         .from("messages")
         .delete()
         .or(
           `sender_id.eq.${currentUser.id},receiver_id.eq.${currentUser.id}`
         )
         .lt("created_at", sevenDaysAgo.toISOString());
+
+      if (error) {
+        console.error("Message cleanup error:", error);
+      }
     };
 
     cleanupOldMessages();
   }, [currentUser]);
 
-  // Real-time inbox messages
+  // Scroll chat to bottom
+  const scrollToBottom = (smooth = true) => {
+    if (chatContainerRef.current) {
+      const { scrollHeight, clientHeight } =
+        chatContainerRef.current;
+
+      chatContainerRef.current.scrollTo({
+        top: scrollHeight - clientHeight,
+        behavior: smooth ? "smooth" : "auto",
+      });
+    }
+  };
+
+  // Mark messages as read
+  const markMessagesRead = async (otherUserId: string) => {
+    if (!currentUser) return;
+
+    const { error } = await supabase
+      .from("messages")
+      .update({ is_read: true })
+      .eq("sender_id", otherUserId)
+      .eq("receiver_id", currentUser.id)
+      .eq("is_read", false);
+
+    if (error) {
+      console.error("Mark messages read error:", error);
+      return;
+    }
+
+    await supabase
+      .from("notifications")
+      .update({ is_read: true })
+      .eq("user_id", currentUser.id)
+      .eq("actor_id", otherUserId)
+      .eq("type", "message");
+
+    await fetchUnreadMessageCount();
+  };
+
+  // Fetch conversation
+  const fetchMessages = async (otherUserId: string) => {
+    if (!currentUser) return;
+
+    const { data, error } = await supabase
+      .from("messages")
+      .select("*")
+      .or(
+        `and(sender_id.eq.${currentUser.id},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${currentUser.id})`
+      )
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.error("Fetch messages error:", error);
+      toast.error("Could not load messages.");
+      return;
+    }
+
+    if (data) {
+      setMessages(data);
+
+      setTimeout(() => {
+        scrollToBottom(false);
+      }, 100);
+    }
+  };
+
+  // Load conversation and mark incoming messages read
+  useEffect(() => {
+    if (!selectedUser || !currentUser) return;
+
+    const loadConversation = async () => {
+      await fetchMessages(selectedUser.id);
+      await markMessagesRead(selectedUser.id);
+    };
+
+    loadConversation();
+  }, [selectedUser, currentUser]);
+
+  // Real-time incoming and outgoing messages
   useEffect(() => {
     if (!currentUser) return;
 
     const inboxChannel = supabase
-      .channel("inbox-live")
+      .channel(`inbox-live-${currentUser.id}`)
       .on(
         "postgres_changes",
         {
@@ -65,39 +226,79 @@ function MessagesContent() {
           schema: "public",
           table: "messages",
         },
-        (payload) => {
-          const newMsg = payload.new;
+        async (payload) => {
+          const newMsg = payload.new as any;
 
           if (
-            newMsg.sender_id === currentUser.id ||
-            newMsg.receiver_id === currentUser.id
+            newMsg.sender_id !== currentUser.id &&
+            newMsg.receiver_id !== currentUser.id
           ) {
-            const otherId =
-              newMsg.sender_id === currentUser.id
-                ? newMsg.receiver_id
-                : newMsg.sender_id;
+            return;
+          }
 
-            setLatestMessages((prev) => ({
-              ...prev,
-              [otherId]: newMsg,
-            }));
+          const otherId =
+            newMsg.sender_id === currentUser.id
+              ? newMsg.receiver_id
+              : newMsg.sender_id;
 
-            if (
-              selectedUser &&
-              (newMsg.sender_id === selectedUser.id ||
-                newMsg.receiver_id === selectedUser.id)
-            ) {
+          setLatestMessages((prev) => ({
+            ...prev,
+            [otherId]: newMsg,
+          }));
+
+          // Incoming message
+          if (newMsg.receiver_id === currentUser.id) {
+            const conversationIsOpen =
+              selectedUser?.id === newMsg.sender_id;
+
+            if (conversationIsOpen) {
               setMessages((prev) => {
-                if (prev.find((m) => m.id === newMsg.id)) return prev;
+                if (prev.some((m) => m.id === newMsg.id)) {
+                  return prev;
+                }
+
                 return [...prev, newMsg];
               });
 
               scrollToBottom();
 
-              if (newMsg.receiver_id === currentUser.id) {
-                markMessagesRead(selectedUser.id);
-              }
+              // Automatically mark messages read in the open chat
+              await markMessagesRead(newMsg.sender_id);
+            } else {
+              // Show popup when another user sends a message
+              toast.message("New message", {
+                description: "You received a new message.",
+                action: {
+                  label: "Open chat",
+                  onClick: () => {
+                    router.push(
+                      `/messages?user=${encodeURIComponent(
+                        profiles.find((p) => p.id === newMsg.sender_id)
+                          ?.username || ""
+                      )}`
+                    );
+                  },
+                },
+              });
+
+              await fetchUnreadMessageCount();
             }
+          }
+
+          // Add own sent messages to an open conversation
+          if (
+            newMsg.sender_id === currentUser.id &&
+            selectedUser?.id === newMsg.receiver_id
+          ) {
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === newMsg.id)) {
+                return prev;
+              }
+
+              return [...prev, newMsg];
+            });
+
+            scrollToBottom();
           }
         }
       )
@@ -106,14 +307,20 @@ function MessagesContent() {
     return () => {
       supabase.removeChannel(inboxChannel);
     };
-  }, [currentUser, selectedUser]);
+  }, [
+    currentUser,
+    selectedUser,
+    profiles,
+    router,
+    fetchUnreadMessageCount,
+  ]);
 
   // Real-time read receipts
   useEffect(() => {
     if (!selectedUser || !currentUser) return;
 
     const readChannel = supabase
-      .channel("read-receipts")
+      .channel(`read-receipts-${currentUser.id}`)
       .on(
         "postgres_changes",
         {
@@ -122,7 +329,7 @@ function MessagesContent() {
           table: "messages",
         },
         (payload) => {
-          const updatedMsg = payload.new;
+          const updatedMsg = payload.new as any;
 
           setMessages((prev) =>
             prev.map((m) =>
@@ -131,6 +338,13 @@ function MessagesContent() {
                 : m
             )
           );
+
+          if (
+            updatedMsg.receiver_id === currentUser.id ||
+            updatedMsg.sender_id === currentUser.id
+          ) {
+            fetchUnreadMessageCount();
+          }
         }
       )
       .subscribe();
@@ -138,7 +352,7 @@ function MessagesContent() {
     return () => {
       supabase.removeChannel(readChannel);
     };
-  }, [selectedUser, currentUser]);
+  }, [selectedUser, currentUser, fetchUnreadMessageCount]);
 
   // Typing indicator and online presence
   useEffect(() => {
@@ -168,7 +382,9 @@ function MessagesContent() {
       })
       .on("presence", { event: "sync" }, () => {
         const state = chatRoom.presenceState();
-        setIsOnline(Object.keys(state).includes(selectedUser.id));
+        setIsOnline(
+          Object.keys(state).includes(selectedUser.id)
+        );
       })
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
@@ -185,129 +401,6 @@ function MessagesContent() {
     };
   }, [currentUser, selectedUser]);
 
-  // Initialize user and conversations
-  const init = async () => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (!session) {
-      router.push("/login");
-      return;
-    }
-
-    setCurrentUser(session.user);
-
-    const { data } = await supabase
-      .from("profiles")
-      .select("*")
-      .neq("id", session.user.id);
-
-    if (data) {
-      setProfiles(data);
-
-      if (targetUsername) {
-        const foundUser = data.find(
-          (p) => p.username === targetUsername
-        );
-
-        if (foundUser) {
-          setSelectedUser(foundUser);
-        }
-      }
-    }
-
-    const { data: allMsgs } = await supabase
-      .from("messages")
-      .select("*")
-      .or(
-        `sender_id.eq.${session.user.id},receiver_id.eq.${session.user.id}`
-      )
-      .order("created_at", { ascending: false });
-
-    if (allMsgs) {
-      const latestMap: any = {};
-
-      allMsgs.forEach((msg) => {
-        const otherId =
-          msg.sender_id === session.user.id
-            ? msg.receiver_id
-            : msg.sender_id;
-
-        if (!latestMap[otherId]) {
-          latestMap[otherId] = msg;
-        }
-      });
-
-      setLatestMessages(latestMap);
-    }
-  };
-
-  // Fetch messages for selected user
-  const fetchMessages = async (otherUserId: string) => {
-    const { data, error } = await supabase
-      .from("messages")
-      .select("*")
-      .or(
-        `and(sender_id.eq.${currentUser.id},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${currentUser.id})`
-      )
-      .order("created_at", { ascending: true });
-
-    if (error) {
-      console.error("Fetch messages error:", error);
-      toast.error("Could not load messages.");
-      return;
-    }
-
-    if (data) {
-      setMessages(data);
-
-      setTimeout(() => {
-        scrollToBottom(false);
-      }, 50);
-    }
-  };
-
-  // Load selected conversation
-  useEffect(() => {
-    if (selectedUser && currentUser) {
-      fetchMessages(selectedUser.id);
-      markMessagesRead(selectedUser.id);
-    }
-  }, [selectedUser, currentUser]);
-
-  // Mark messages as read
-  const markMessagesRead = async (otherUserId: string) => {
-    if (!currentUser) return;
-
-    await supabase
-      .from("messages")
-      .update({ is_read: true })
-      .eq("sender_id", otherUserId)
-      .eq("receiver_id", currentUser.id)
-      .eq("is_read", false);
-
-    await supabase
-      .from("notifications")
-      .update({ is_read: true })
-      .eq("user_id", currentUser.id)
-      .eq("actor_id", otherUserId)
-      .eq("type", "message");
-  };
-
-  // Scroll chat to bottom
-  const scrollToBottom = (smooth = true) => {
-    if (chatContainerRef.current) {
-      const { scrollHeight, clientHeight } =
-        chatContainerRef.current;
-
-      chatContainerRef.current.scrollTo({
-        top: scrollHeight - clientHeight,
-        behavior: smooth ? "smooth" : "auto",
-      });
-    }
-  };
-
   // Typing handler
   const handleTyping = (
     e: React.ChangeEvent<HTMLInputElement>
@@ -323,9 +416,7 @@ function MessagesContent() {
     chatRoom.send({
       type: "broadcast",
       event: "typing",
-      payload: {
-        userId: currentUser.id,
-      },
+      payload: { userId: currentUser.id },
     });
 
     if (typingTimeoutRef.current) {
@@ -336,9 +427,7 @@ function MessagesContent() {
       chatRoom.send({
         type: "broadcast",
         event: "stop_typing",
-        payload: {
-          userId: currentUser.id,
-        },
+        payload: { userId: currentUser.id },
       });
     }, 2000);
   };
@@ -354,25 +443,22 @@ function MessagesContent() {
     const content = newMessage.trim();
     setNewMessage("");
 
-    const { error } = await supabase
-      .from("messages")
-      .insert([
-        {
-          sender_id: currentUser.id,
-          receiver_id: selectedUser.id,
-          content: content,
-        },
-      ]);
+    const { error } = await supabase.from("messages").insert([
+      {
+        sender_id: currentUser.id,
+        receiver_id: selectedUser.id,
+        content,
+      },
+    ]);
 
     if (error) {
       console.error("Supabase Insert Error:", error);
       toast.error(`Failed to send: ${error.message}`);
       setNewMessage(content);
-      return;
     }
   };
 
-  // Sort profiles by latest message
+  // Sort conversations
   const sortedProfiles = [...profiles]
     .sort((a, b) => {
       const timeA = latestMessages[a.id]?.created_at || 0;
@@ -384,16 +470,14 @@ function MessagesContent() {
       );
     })
     .filter((p) =>
-      p.username
-        ?.toLowerCase()
-        .includes(searchQuery.toLowerCase())
+      p.username?.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
   return (
     <div className="flex justify-center mx-auto h-screen max-h-screen max-w-[1265px] w-full bg-black overflow-hidden">
       <Toaster position="bottom-left" richColors />
 
-      {/* Conversations Sidebar */}
+      {/* Conversation Sidebar */}
       <div
         className={`w-full md:w-[380px] border-r border-gray-800 flex-shrink-0 flex flex-col h-full ${
           selectedUser ? "hidden md:flex" : "flex"
@@ -407,9 +491,20 @@ function MessagesContent() {
             <ArrowLeft size={20} className="text-white" />
           </Link>
 
-          <h2 className="text-xl font-bold text-white">
-            Messages
-          </h2>
+          <div className="flex items-center gap-2">
+            <MessageCircle size={23} className="text-white" />
+            <h2 className="text-xl font-bold text-white">
+              Chat
+            </h2>
+
+            {unreadMessageCount > 0 && (
+              <span className="bg-blue-500 text-white text-xs font-bold rounded-full min-w-5 h-5 flex items-center justify-center px-1">
+                {unreadMessageCount > 99
+                  ? "99+"
+                  : unreadMessageCount}
+              </span>
+            )}
+          </div>
         </header>
 
         <div className="p-3 border-b border-gray-800 flex-shrink-0">
@@ -482,6 +577,13 @@ function MessagesContent() {
                   </p>
                 )}
               </div>
+
+              {latestMessages[profile.id] &&
+                latestMessages[profile.id].receiver_id ===
+                  currentUser?.id &&
+                !latestMessages[profile.id].is_read && (
+                  <span className="w-2.5 h-2.5 bg-blue-500 rounded-full flex-shrink-0" />
+                )}
             </div>
           ))}
         </div>
@@ -555,9 +657,7 @@ function MessagesContent() {
                           : "bg-gray-800 text-white rounded-bl-sm"
                       }`}
                     >
-                      <p className="text-[15px]">
-                        {msg.content}
-                      </p>
+                      <p className="text-[15px]">{msg.content}</p>
                     </div>
 
                     {isMe && (
