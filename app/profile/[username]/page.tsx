@@ -162,15 +162,19 @@ function ProfileContent() {
     if (!postToDelete) return;
     setIsDeletingPost(true);
     
+    // Instantly remove from UI for a snappy feel
+    setPosts(prev => prev.filter(p => p.id !== postToDelete));
+    
     const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
     
-    if (!error) {
-      setPosts(prev => prev.filter(p => p.id !== postToDelete));
-      toast.success("Post deleted.");
-      setPostToDelete(null);
-    } else {
+    if (error) {
       toast.error("Failed to delete post.");
+      fetchProfileData(); // Revert if it fails
+    } else {
+      toast.success("Post deleted.");
     }
+    
+    setPostToDelete(null);
     setIsDeletingPost(false);
   };
 

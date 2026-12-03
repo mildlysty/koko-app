@@ -36,13 +36,12 @@ const ViewTracker = ({ postId, onViewed }: { postId: number, onViewed: () => voi
 
 export default function HomePage() {
   const [posts, setPosts] = useState<any[]>([]);
-  const [newPostsCount, setNewPostsCount] = useState(0); // X-Style Banner Count
+  const [newPostsCount, setNewPostsCount] = useState(0);
   const [newPost, setNewPost] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isPosting, setIsPosting] = useState(false);
   
-  // PAGINATION
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -86,7 +85,6 @@ export default function HomePage() {
 
     const channel = supabase.channel(`user-realtime-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, () => {
-        // Instead of injecting it automatically, increment the banner count
         setNewPostsCount(prev => prev + 1);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts(true))
@@ -104,7 +102,6 @@ export default function HomePage() {
     return () => { supabase.removeChannel(channel); };
   }, [userId, page]); 
 
-  // INFINITE SCROLL OBSERVER
   useEffect(() => {
     const observer = new IntersectionObserver(
       entries => {
@@ -149,7 +146,7 @@ export default function HomePage() {
     if (reset) {
       setPage(0);
       setHasMore(true);
-      setNewPostsCount(0); // Clear the banner when we reload
+      setNewPostsCount(0);
     } else {
       setLoadingMore(true);
     }
@@ -294,8 +291,19 @@ export default function HomePage() {
 
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
-    await supabase.from("posts").delete().eq("id", postToDelete);
-    toast.success("Post deleted."); fetchPosts(true); setPostToDelete(null);
+    
+    // Instantly remove from UI for a snappy feel
+    setPosts(prev => prev.filter(p => p.id !== postToDelete));
+    
+    const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
+    
+    if (error) {
+      toast.error("Failed to delete post. Please try again.");
+      fetchPosts(true); // Revert the UI if the database failed
+    } else {
+      toast.success("Post deleted.");
+    }
+    setPostToDelete(null);
   };
 
   const handleMute = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
@@ -395,7 +403,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* X-STYLE "NEW POSTS" BANNER */}
           {newPostsCount > 0 && (
             <button 
               onClick={() => fetchPosts(true)} 
@@ -405,7 +412,6 @@ export default function HomePage() {
             </button>
           )}
 
-          {/* Feed Posts */}
           {loading ? (
             <div>
               {[1, 2, 3].map((i) => (
@@ -472,12 +478,18 @@ export default function HomePage() {
             )
           })}
           
-          {hasMore && (
+          {!loading && posts.length === 0 && (
+            <div className="p-8 text-center text-gray-500">
+              No posts yet. Be the first to post something!
+            </div>
+          )}
+
+          {hasMore && posts.length > 0 && (
             <div ref={observerTarget} className="p-8 text-center text-gray-500">
               {loadingMore ? "Loading more posts..." : "Scroll for more"}
             </div>
           )}
-          {!hasMore && (
+          {!hasMore && posts.length > 0 && (
             <div className="p-8 text-center text-gray-500">You've reached the end!</div>
           )}
         </main>
@@ -522,6 +534,25 @@ export default function HomePage() {
         <div className="fixed inset-0 bg-black/95 z-[200] flex items-center justify-center p-4" onClick={() => setLightboxImage(null)}>
           <button className="absolute top-4 right-4 text-white hover:bg-gray-800 p-2 rounded-full transition"><X size={24} /></button>
           <img src={lightboxImage} alt="Full screen" className="max-w-full max-h-full object-contain" />
+        </div>
+      )}
+
+      {/* POST DELETE MODAL */}
+      {postToDelete && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
+          <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+            <div className="flex flex-col items-center text-center">
+              <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mb-4">
+                <Trash2 size={32} className="text-red-500" />
+              </div>
+              <h2 className="text-2xl font-bold text-white mb-2">Delete Post?</h2>
+              <p className="text-gray-400 mb-6">This will permanently delete your post. This action cannot be undone.</p>
+              <div className="flex gap-3 w-full">
+                <button onClick={() => setPostToDelete(null)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">Cancel</button>
+                <button onClick={confirmDeletePost} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition">Delete</button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
