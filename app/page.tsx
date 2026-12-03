@@ -166,7 +166,6 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
-    // 🔥 FIX: Select only the post data first
     const { data, error } = await supabase
       .from("posts")
       .select(`*, likes (user_id), replies (count), reposts (user_id)`)
@@ -180,11 +179,11 @@ export default function HomePage() {
     }
 
     if (data) {
-      // 🔥 FIX: Fetch the profiles separately to avoid the JOIN crash
       const { data: profilesData } = await supabase.from('profiles').select('id, username, full_name, avatar_url');
       
       const formattedData = data.map(post => {
-        const liveProfile = profilesData?.find(p => p.id === post.user_id) || {};
+        // 🔥 FIX: Explicitly type the object so TypeScript knows it has these fields
+        const liveProfile: any = profilesData?.find(p => p.id === post.user_id) || {};
         return {
           ...post,
           display_name: liveProfile.full_name || post.user_name || "User",
