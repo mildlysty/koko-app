@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, Loader2 } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -62,6 +62,10 @@ export default function HomePage() {
   const [isPosting, setIsPosting] = useState(false);
   
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false); // For infinite scroll
+  const [hasMore, setHasMore] = useState(true); // For infinite scroll
+  const [page, setPage] = useState(0); // For infinite scroll
+  
   const [userProfile, setUserProfile] = useState<any>(null);
   const [userId, setUserId] = useState<string | null>(null);
 
@@ -87,6 +91,56 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // 🔥 INFINITE SCROLL OBSERVER 🔥
+  const observerTarget = useRef(null);
+  
+  const loadMorePosts = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    
+    const POSTS_PER_PAGE = 20;
+    const from = (page + 1) * POSTS_PER_PAGE;
+    const to = from + POSTS_PER_PAGE - 1;
+
+    const { data, error } = await supabase
+      .from("posts")
+      .select(`*, likes (user_id), replies (count), reposts (user_id)`)
+      .order("created_at", { ascending: false })
+      .range(from, to);
+      
+    if (!error && data) {
+      if (data.length < POSTS_PER_PAGE) setHasMore(false); // No more posts
+      
+      // Fetch profiles to merge with new posts
+      const { data: profilesData } = await supabase.from('profiles').select('id, username, full_name, avatar_url');
+      
+      const formattedData = data.map(post => {
+        const liveProfile: any = profilesData?.find(p => p.id === post.user_id) || {};
+        return {
+          ...post,
+          display_name: liveProfile.full_name || post.user_name || "User",
+          display_username: liveProfile.username || post.user_name || "user",
+          display_avatar: liveProfile.avatar_url || post.avatar_url || "/logo.png"
+        };
+      });
+
+      setPosts(prev => [...prev, ...formattedData]);
+      setPage(prev => prev + 1);
+    }
+    setLoadingMore(false);
+  }, [loadingMore, hasMore, page]);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries[0].isIntersecting) loadMorePosts();
+      },
+      { threshold: 1 }
+    );
+    if (observerTarget.current) observer.observe(observerTarget.current);
+    return () => observer.disconnect();
+  }, [loadMorePosts]);
+
   const triggerPopup = async (notif: any) => {
     if (seenNotifications.current.has(notif.id)) return;
     seenNotifications.current.add(notif.id);
@@ -102,51 +156,28 @@ export default function HomePage() {
 
   useEffect(() => {
     checkUser(); 
-    fetchPosts();
+    fetchInitialPosts();
 
     const channel = supabase.channel('realtime-feed')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        if (payload.eventType === 'INSERT') fetchPosts(); 
-        if (payload.eventType === 'UPDATE') setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
+        if (payload.eventType === 'INSERT') {
+           // Instantly add new post to top of feed
+           fetchInitialPosts(); 
+        }
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
-      
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => {
+         // Optional: Optimize by just updating the specific post instead of full refetch
+      })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload) => {
          if (payload.new.id === userId) {
              setUserProfile(payload.new);
-             fetchPosts(); 
+             fetchInitialPosts(); 
          }
-      })
-      
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
-        const newNotif = payload.new as any;
-        if (newNotif.user_id === userId) {
-          fetchNotifications();
-          triggerPopup(newNotif);
-        }
       })
       .subscribe();
 
-    const pollInterval = setInterval(async () => {
-      if (!userId) return;
-      const { data } = await supabase.from("notifications")
-        .select("*")
-        .eq("user_id", userId)
-        .eq("is_read", false)
-        .order("created_at", { ascending: false });
-      
-      if (data && data.length > 0) {
-        data.forEach(notif => {
-          if (!seenNotifications.current.has(notif.id)) triggerPopup(notif);
-        });
-        setNotifications(data);
-      }
-    }, 3000);
-
-    return () => { supabase.removeChannel(channel); clearInterval(pollInterval); };
-  }, [userId, replyingTo]); 
+    return () => { supabase.removeChannel(channel); };
+  }, [userId]); 
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -165,24 +196,26 @@ export default function HomePage() {
     if (bks) setBookmarkedPosts(bks.map(b => b.post_id));
   };
 
-  const fetchPosts = async () => {
+  const fetchInitialPosts = async () => {
+    setLoading(true);
     const { data, error } = await supabase
       .from("posts")
       .select(`*, likes (user_id), replies (count), reposts (user_id)`)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .range(0, 19); // Only fetch first 20
       
     if (error) {
-      console.error("Feed error:", error);
       toast.error("Failed to load feed.");
       setLoading(false);
       return;
     }
 
     if (data) {
+      if (data.length < 20) setHasMore(false);
+      
       const { data: profilesData } = await supabase.from('profiles').select('id, username, full_name, avatar_url');
       
       const formattedData = data.map(post => {
-        // 🔥 FIX: Explicitly type the object so TypeScript knows it has these fields
         const liveProfile: any = profilesData?.find(p => p.id === post.user_id) || {};
         return {
           ...post,
@@ -192,6 +225,7 @@ export default function HomePage() {
         };
       });
       setPosts(formattedData);
+      setPage(0);
       calculateTrends(formattedData);
       fetchSuggestedUsers();
     }
@@ -259,7 +293,11 @@ export default function HomePage() {
       avatar_url: userProfile.avatar_url, 
       views: 0 
     }]);
-    if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
+    if (!error) { 
+       setNewPost(""); setImageFile(null); setImagePreview(null); 
+       toast.success("Published!"); 
+       fetchInitialPosts(); // Reload top of feed instantly
+    }
     setIsPosting(false);
   };
 
@@ -356,10 +394,23 @@ export default function HomePage() {
     }
   };
 
+  // 🔥 FIXED DELETE LOGIC 🔥
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
-    await supabase.from("posts").delete().eq("id", postToDelete);
-    toast.success("Post deleted."); fetchPosts(); setPostToDelete(null);
+    
+    // 1. Delete from database
+    const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
+    
+    if (error) {
+      toast.error("Failed to delete post.");
+    } else {
+      // 2. Remove from UI instantly
+      setPosts(prev => prev.filter(p => p.id !== postToDelete));
+      toast.success("Post deleted.");
+    }
+    
+    // 3. Close modal
+    setPostToDelete(null);
   };
 
   const handleMute = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
@@ -506,7 +557,12 @@ export default function HomePage() {
                       {activeMenu === post.id && (
                         <div className="absolute right-0 top-8 w-48 bg-black border border-gray-800 rounded-xl shadow-2xl z-50 py-1" onClick={e => e.stopPropagation()}>
                           {post.user_id === userId ? (
-                            <button onClick={(e) => { e.preventDefault(); setPostToDelete(post.id); setActiveMenu(null); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><Trash2 size={18} /> Delete Post</button>
+                            <button onClick={(e) => { 
+                              e.preventDefault(); 
+                              e.stopPropagation(); 
+                              setPostToDelete(post.id); 
+                              setActiveMenu(null); 
+                            }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3"><Trash2 size={18} /> Delete Post</button>
                           ) : (
                             <>
                               <button onClick={(e) => handleMute(e, post.user_id)} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3"><VolumeX size={18} /> Mute</button>
@@ -528,7 +584,7 @@ export default function HomePage() {
                     </div>
                   )}
                   
-                  {/* ACTION BUTTONS FIXED HERE */}
+                  {/* ACTION BUTTONS */}
                   <div className="flex justify-between mt-1 text-gray-500 w-full max-w-md">
                     <button onClick={(e) => openReplyModal(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.[0]?.count || ""}</span></button>
                     <button onClick={(e) => handleRepost(e, post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div><span>{post.reposts?.length || ""}</span></button>
@@ -544,6 +600,17 @@ export default function HomePage() {
               </Link>
             )
           })}
+          
+          {/* 🔥 INFINITE SCROLL LOADER 🔥 */}
+          {hasMore && posts.length > 0 && (
+            <div ref={observerTarget} className="p-6 flex justify-center text-gray-500">
+               <Loader2 className="animate-spin text-green-500" size={24} />
+            </div>
+          )}
+          
+          {!hasMore && posts.length > 0 && (
+             <div className="p-8 text-center text-gray-600 text-sm">You have reached the end.</div>
+          )}
         </main>
 
         {/* RIGHT SIDEBAR */}
