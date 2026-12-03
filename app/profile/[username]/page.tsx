@@ -13,7 +13,10 @@ import { Toaster, toast } from "sonner";
 
 function ProfileContent() {
   const params = useParams();
-  const username = params.username as string;
+  const rawUsername = params.username as string;
+  
+  // FIX: Clean the username from the URL (remove spaces, decode URI)
+  const username = decodeURIComponent(rawUsername).replace(/\s+/g, '');
   
   const [profile, setProfile] = useState<any>(null);
   const [posts, setPosts] = useState<any[]>([]);
@@ -60,7 +63,7 @@ function ProfileContent() {
     const { data: { session } } = await supabase.auth.getSession();
     if (session) setCurrentUser(session.user);
     
-    // FIX: Case-insensitive fetch using ilike to prevent redirect to home on profile click
+    // Fetch profile case-insensitively using the cleaned username
     const { data: profileData } = await supabase
       .from("profiles")
       .select("*")
@@ -69,7 +72,6 @@ function ProfileContent() {
     
     if (!profileData) { 
       setLoading(false);
-      toast.error("User not found");
       return; 
     }
     
@@ -100,7 +102,7 @@ function ProfileContent() {
     setFollowersCount(followers || 0);
     setFollowingCount(following || 0);
 
-    // FIX: Fetch posts using user_id instead of user_name
+    // Fetch posts by user_id for accuracy
     const { data: postsData } = await supabase
       .from("posts")
       .select("*")
@@ -221,10 +223,12 @@ function ProfileContent() {
     return `${Math.floor(diffInSeconds / 86400)}d`;
   };
 
-  if (loading) return <div className="p-8 text-center text-white min-h-screen bg-black">Loading profile...</div>;
+  if (loading) return <div className="p-8 text-center text-white min-h-screen bg-black flex items-center justify-center">Loading profile...</div>;
+  
   if (!profile) return (
     <div className="p-8 text-center text-white min-h-screen bg-black flex flex-col items-center justify-center">
       <h2 className="text-2xl font-bold mb-4">User not found</h2>
+      <p className="text-gray-400 mb-6">The user @{username} does not exist.</p>
       <Link href="/" className="text-green-500 hover:underline">Go back home</Link>
     </div>
   );
@@ -259,14 +263,18 @@ function ProfileContent() {
                 <button onClick={() => { toast.success("Feedback submitted."); setShowSettingsMenu(false); }} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3">
                   <Flag size={18} /> Report Feedback
                 </button>
+                
+                {/* 🔥 ONLY SHOW THESE IF IT IS YOUR OWN PROFILE 🔥 */}
                 {isOwnProfile && (
-                  <button onClick={() => { setShowSettingsMenu(false); setShowDeleteModal(true); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3 border-t border-gray-800">
-                    <Trash2 size={18} /> Delete Account
-                  </button>
+                  <>
+                    <button onClick={() => { setShowSettingsMenu(false); setShowDeleteModal(true); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3 border-t border-gray-800">
+                      <Trash2 size={18} /> Delete Account
+                    </button>
+                    <button onClick={handleLogout} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3 border-t border-gray-800">
+                      <LogOut size={18} /> Log out
+                    </button>
+                  </>
                 )}
-                <button onClick={handleLogout} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3 border-t border-gray-800">
-                  <LogOut size={18} /> Log out
-                </button>
               </div>
             )}
           </div>
@@ -285,17 +293,18 @@ function ProfileContent() {
           
           <div className="ml-auto mt-3 flex gap-2">
             {!isOwnProfile && (
-               <button onClick={() => router.push(`/messages?user=${profile.username}`)} className="border border-gray-600 text-white font-bold p-2 px-3 rounded-full hover:bg-gray-900 transition flex items-center justify-center">
-                 <Mail size={20} />
-               </button>
+               <>
+                 <button onClick={() => router.push(`/messages?user=${profile.username}`)} className="border border-gray-600 text-white font-bold p-2 px-3 rounded-full hover:bg-gray-900 transition flex items-center justify-center">
+                   <Mail size={20} />
+                 </button>
+                 <button onClick={handleFollowToggle} className={`font-bold px-6 py-1.5 rounded-full transition ${isFollowing ? "border border-gray-600 text-white hover:border-red-500 hover:text-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
+                  {isFollowing ? "Following" : "Follow"}
+                </button>
+               </>
             )}
             
-            {isOwnProfile ? (
+            {isOwnProfile && (
               <button onClick={() => setIsEditing(true)} className="border border-gray-600 text-white font-bold px-4 py-1.5 rounded-full hover:bg-gray-900 transition">Edit Profile</button>
-            ) : (
-              <button onClick={handleFollowToggle} className={`font-bold px-6 py-1.5 rounded-full transition ${isFollowing ? "border border-gray-600 text-white hover:border-red-500 hover:text-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
-                {isFollowing ? "Following" : "Follow"}
-              </button>
             )}
           </div>
         </div>
