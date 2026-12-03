@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, Smile, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, Loader2 } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, Loader2 } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
+import EmojiButton from "./components/EmojiButton"; // 🔥 Emoji Button Import
 
 const formatNumber = (num: number) => {
   if (!num) return "";
@@ -74,7 +75,7 @@ export default function HomePage() {
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [bookmarkedPosts, setBookmarkedPosts] = useState<number[]>([]);
   const [postToDelete, setPostToDelete] = useState<number | null>(null);
-  const [isDeletingPost, setIsDeletingPost] = useState(false); // Added state for button
+  const [isDeletingPost, setIsDeletingPost] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
   const [trends, setTrends] = useState<{tag: string, count: number}[]>([]);
@@ -91,6 +92,7 @@ export default function HomePage() {
 
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null); // 🔥 Ref for Emoji insertion
 
   const observerTarget = useRef(null);
   
@@ -387,23 +389,19 @@ export default function HomePage() {
     }
   };
 
-  // 🔥 FIXED DELETE POST FUNCTION 🔥
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
     setIsDeletingPost(true);
     
-    // 1. Delete from database
     const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
     
     if (error) {
       toast.error("Failed to delete: " + error.message);
     } else {
-      // 2. Instantly remove from UI
       setPosts(prev => prev.filter(p => p.id !== postToDelete));
       toast.success("Post deleted.");
     }
     
-    // 3. Close modal
     setPostToDelete(null);
     setIsDeletingPost(false);
   };
@@ -484,18 +482,50 @@ export default function HomePage() {
           <div className="p-4 border-b border-gray-800 flex gap-3">
             <img src={userProfile?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700 flex-shrink-0" />
             <div className="w-full flex flex-col">
-              <textarea value={newPost} onChange={(e) => setNewPost(e.target.value)} placeholder="What's happening?!" className="bg-transparent w-full outline-none text-xl placeholder-gray-600 py-2 resize-none text-white" rows={2} maxLength={280} />
+              {/* 🔥 TEXTAREA WITH REF FOR EMOJIS */}
+              <textarea 
+                ref={textareaRef}
+                value={newPost} 
+                onChange={(e) => setNewPost(e.target.value)} 
+                placeholder="What's happening?!" 
+                className="bg-transparent w-full outline-none text-xl placeholder-gray-600 py-2 resize-none text-white" 
+                rows={2} 
+                maxLength={280} 
+              />
+              
               {imagePreview && (
                 <div className="relative mt-2 rounded-2xl overflow-hidden border border-gray-800">
                   <img src={imagePreview} alt="Preview" className="w-full max-h-80 object-cover" />
                   <button onClick={() => { setImageFile(null); setImagePreview(null); }} className="absolute top-2 right-2 bg-black/70 p-1.5 rounded-full text-white hover:bg-black transition"><X size={16} /></button>
                 </div>
               )}
+              
               <div className="flex justify-between items-center mt-2 border-t border-gray-800 pt-3">
                 <div className="flex gap-2 text-green-500">
                   <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleImageChange} />
                   <button onClick={() => fileInputRef.current?.click()} className="hover:bg-green-500/10 p-2 rounded-full transition"><ImageIcon size={20} /></button>
-                  <button className="hover:bg-green-500/10 p-2 rounded-full transition"><Smile size={20} /></button>
+                  
+                  {/* 🔥 EMOJI BUTTON COMPONENT */}
+                  <EmojiButton 
+                    onSelect={(emoji) => {
+                      const textarea = textareaRef.current;
+                      if (!textarea) {
+                        setNewPost(prev => prev + emoji);
+                        return;
+                      }
+                      const start = textarea.selectionStart;
+                      const end = textarea.selectionEnd;
+                      const text = newPost;
+                      const before = text.substring(0, start);
+                      const after = text.substring(end, text.length);
+                      setNewPost(before + emoji + after);
+                      
+                      setTimeout(() => {
+                        textarea.focus();
+                        textarea.selectionStart = textarea.selectionEnd = start + emoji.length;
+                      }, 10);
+                    }} 
+                  />
                 </div>
                 <div className="flex items-center gap-4">
                   <span className={`text-sm ${newPost.length > 260 ? "text-red-500" : "text-gray-500"}`}>{newPost.length} / 280</span>
@@ -596,7 +626,7 @@ export default function HomePage() {
             )
           })}
           
-          {/* 🔥 INFINITE SCROLL LOADER 🔥 */}
+          {/* INFINITE SCROLL LOADER */}
           {hasMore && posts.length > 0 && (
             <div ref={observerTarget} className="p-6 flex justify-center text-gray-500">
                <Loader2 className="animate-spin text-green-500" size={24} />
@@ -697,7 +727,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* 🔥 DELETE POST CONFIRMATION MODAL 🔥 */}
+      {/* DELETE POST CONFIRMATION MODAL */}
       {postToDelete && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
           <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl" onClick={e => e.stopPropagation()}>
