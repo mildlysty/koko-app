@@ -35,7 +35,7 @@ function ProfileContent() {
   // Editing State
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
-  const [editUsername, setEditUsername] = useState(""); // NEW
+  const [editUsername, setEditUsername] = useState(""); 
   const [editBio, setEditBio] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
 
@@ -78,7 +78,7 @@ function ProfileContent() {
     
     setProfile(profileData);
     setEditName(profileData.full_name || "");
-    setEditUsername(profileData.username || ""); // Set initial username for editing
+    setEditUsername(profileData.username || ""); 
     setEditBio(profileData.bio || "");
 
     if (session && session.user.id !== profileData.id) {
@@ -153,7 +153,7 @@ function ProfileContent() {
       const file = event.target.files[0];
       if (!file) return;
 
-      // 🔥 UPLOAD LIMIT: 2MB max
+      // UPLOAD LIMIT: 2MB max
       const MAX_SIZE = 2 * 1024 * 1024; 
       if (file.size > MAX_SIZE) {
         toast.error("Image is too large. Max size is 2MB.");
@@ -180,7 +180,14 @@ function ProfileContent() {
   const saveProfileChanges = async () => {
     setUploadingImage(true);
     
-    // 🔥 UNIQUE USERNAME CHECK
+    // STRICT USERNAME VALIDATION
+    if (editUsername.length < 3 || editUsername.length > 15) {
+      toast.error("Username must be between 3 and 15 characters.");
+      setUploadingImage(false);
+      return;
+    }
+
+    // UNIQUE USERNAME CHECK
     if (editUsername !== profile.username) {
       const { data: existingUser } = await supabase
         .from("profiles")
@@ -193,13 +200,6 @@ function ProfileContent() {
         setUploadingImage(false);
         return;
       }
-    }
-
-    // Validate username (no spaces, 3-15 chars)
-    if (editUsername.length < 3 || editUsername.length > 15) {
-      toast.error("Username must be between 3 and 15 characters.");
-      setUploadingImage(false);
-      return;
     }
 
     // Update the profile in Supabase
@@ -491,14 +491,23 @@ function ProfileContent() {
                   </label>
                 </div>
                 
-                {/* NEW: Username Input */}
+                {/* 🔥 STRICT USERNAME LIMIT FIX 🔥 */}
                 <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
-                  <label className="text-gray-500 text-xs font-bold">Username</label>
+                  <label className="text-gray-500 text-xs font-bold flex justify-between">
+                    <span>Username</span>
+                    <span className={editUsername.length > 15 || editUsername.length < 3 ? "text-red-500" : "text-gray-500"}>
+                      {editUsername.length}/15
+                    </span>
+                  </label>
                   <input 
                     type="text" 
                     value={editUsername} 
-                    onChange={(e) => setEditUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))} 
+                    onChange={(e) => {
+                      const val = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '');
+                      if (val.length <= 15) setEditUsername(val);
+                    }} 
                     className="w-full bg-transparent outline-none text-white mt-1" 
+                    placeholder="3-15 characters"
                   />
                 </div>
 

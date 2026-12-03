@@ -106,12 +106,20 @@ export default function HomePage() {
 
     const channel = supabase.channel('realtime-feed')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        if (payload.eventType === 'INSERT') setPosts(prev => [payload.new, ...prev]);
+        if (payload.eventType === 'INSERT') fetchPosts(); // Refresh to get the profile join
         if (payload.eventType === 'UPDATE') setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
+      
+      // 🔥 SYNC PROFILE UPDATES (Name, Username, Avatar) 🔥
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload) => {
+         if (payload.new.id === userId) {
+             setUserProfile(payload.new);
+             fetchPosts(); // Refresh the feed instantly
+         }
+      })
       
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
         const newNotif = payload.new as any;
@@ -159,10 +167,25 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
-    const { data } = await supabase.from("posts").select(`*, likes (user_id), replies (count), reposts (user_id)`).order("created_at", { ascending: false });
+    // 🔥 FETCH LIVE PROFILE DATA FOR EACH POST 🔥
+    const { data } = await supabase
+      .from("posts")
+      .select(`*, profiles (username, full_name, avatar_url), likes (user_id), replies (count), reposts (user_id)`)
+      .order("created_at", { ascending: false });
+      
     if (data) {
-      setPosts(data);
-      calculateTrends(data);
+      const formattedData = data.map(post => {
+        // Use live profile data, fallback to old post data if profile is missing
+        const liveProfile = post.profiles;
+        return {
+          ...post,
+          user_name: liveProfile?.username || post.user_name, // Use username for links
+          full_name: liveProfile?.full_name || post.user_name, // Use full_name for display
+          avatar_url: liveProfile?.avatar_url || post.avatar_url
+        };
+      });
+      setPosts(formattedData);
+      calculateTrends(formattedData);
       fetchSuggestedUsers();
     }
     setLoading(false);
@@ -221,7 +244,14 @@ export default function HomePage() {
       const { error: uploadError } = await supabase.storage.from('media').upload(`posts/${fileName}`, imageFile);
       if (!uploadError) { const { data } = supabase.storage.from('media').getPublicUrl(`posts/${fileName}`); uploadedImageUrl = data.publicUrl; }
     }
-    const { error } = await supabase.from("posts").insert([{ content: newPost, user_name: userProfile.username, user_id: userId, image_url: uploadedImageUrl, avatar_url: userProfile.avatar_url, views: 0 }]);
+    const { error } = await supabase.from("posts").insert([{ 
+      content: newPost, 
+      user_name: userProfile.username, // Save username for link fallback
+      user_id: userId, 
+      image_url: uploadedImageUrl, 
+      avatar_url: userProfile.avatar_url, 
+      views: 0 
+    }]);
     if (!error) { setNewPost(""); setImageFile(null); setImagePreview(null); toast.success("Published!"); fetchPosts(); }
     setIsPosting(false);
   };
@@ -312,7 +342,7 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     const url = `${window.location.origin}/post/${post.id}`;
     if (navigator.share) {
-      try { await navigator.share({ title: `${post.user_name} on KOKO`, text: post.content || "Check out this post on KOKO!", url }); } catch (err) {}
+      try { await navigator.share({ title: `${post.full_name} on KOKO`, text: post.content || "Check out this post on KOKO!", url }); } catch (err) {}
     } else {
       await navigator.clipboard.writeText(url);
       toast.success("Link copied to clipboard!");
@@ -376,7 +406,6 @@ export default function HomePage() {
               <Link href="/messages" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Mail size={26} /> <span className="hidden lg:block">Messages</span></Link>
               <Link href="/bookmarks" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Bookmark size={26} /> <span className="hidden lg:block">Bookmarks</span></Link>
               
-              {/* PROFILE LINK FIXED HERE */}
               {userProfile && (
                 <Link href={`/profile/${userProfile.username}`} className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
                   <User size={26} /> <span className="hidden lg:block">Profile</span>
@@ -442,23 +471,24 @@ export default function HomePage() {
             const isRepostedByMe = post.reposts?.some((r: any) => r.user_id === userId);
             const isBookmarked = bookmarkedPosts.includes(post.id);
             const url = extractUrl(post.content);
+            
+            // Uses the cleaned username for the link
+            const profileLink = `/profile/${(post.user_name || "").replace(/\s+/g, '')}`;
 
             return (
               <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative cursor-pointer block">
                 <ViewTracker postId={post.id} onViewed={() => handlePostViewed(post.id)} />
 
-                {/* AVATAR LINK FIXED HERE */}
-                <Link href={`/profile/${post.user_name}`} className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden cursor-pointer" onClick={(e) => e.stopPropagation()}>
+                <Link href={profileLink} className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden cursor-pointer" onClick={(e) => e.stopPropagation()}>
                   <img src={post.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
                 </Link>
                 <div className="w-full">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1">
-                      {/* USERNAME LINK FIXED HERE */}
-                      <Link href={`/profile/${post.user_name}`} className="font-bold hover:underline text-white" onClick={(e) => e.stopPropagation()}>
-                        {post.user_name}
+                      <Link href={profileLink} className="font-bold hover:underline text-white" onClick={(e) => e.stopPropagation()}>
+                        {post.full_name}
                       </Link>
-                      <span className="text-gray-500 text-sm">@{post.user_name.toLowerCase()} · {formatTime(post.created_at)}</span>
+                      <span className="text-gray-500 text-sm">@{post.user_name} · {formatTime(post.created_at)}</span>
                     </div>
                     <div className="relative">
                       <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); setActiveMenu(activeMenu === post.id ? null : post.id); }} className="text-gray-500 hover:text-green-500 transition p-1 rounded-full hover:bg-green-500/10"><MoreHorizontal size={18} /></button>
@@ -560,7 +590,7 @@ export default function HomePage() {
             <div className="flex gap-3 mb-4">
               <img src={replyingTo.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
               <div>
-                <p className="font-bold text-white text-sm">{replyingTo.user_name}</p>
+                <p className="font-bold text-white text-sm">{replyingTo.full_name}</p>
                 <p className="text-gray-400 text-sm">{replyingTo.content}</p>
               </div>
             </div>
