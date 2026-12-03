@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { supabase } from "../../supabase"; 
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail, MoreHorizontal, LogOut, Flag, Home as HomeIcon, Search, Bell, User, Bookmark } from "lucide-react";
+import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail, MoreHorizontal, LogOut, Flag, Home as HomeIcon, Search, Bell, User, Bookmark, Trash2, AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
 
@@ -30,8 +30,9 @@ function ProfileContent() {
   const [editBio, setEditBio] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  // SETTINGS MENU STATE
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const router = useRouter();
 
@@ -41,9 +42,7 @@ function ProfileContent() {
     const channel = supabase.channel('live-follows')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'follows' }, () => {
         fetchProfileData(); 
-        if (showFollowersModal) {
-          openFollowList(modalType);
-        }
+        if (showFollowersModal) openFollowList(modalType);
       })
       .subscribe();
 
@@ -78,7 +77,6 @@ function ProfileContent() {
 
   const handleFollowToggle = async () => {
     if (!currentUser || !profile) return;
-    
     if (isFollowing) {
       await supabase.from("follows").delete().match({ follower_id: currentUser.id, following_id: profile.id });
       toast.success(`Unfollowed @${profile.username}`);
@@ -94,23 +92,16 @@ function ProfileContent() {
     setShowFollowersModal(true);
     setModalData([]); 
     
-    const { data: followsData, error } = await supabase
+    const { data: followsData } = await supabase
       .from('follows')
       .select(type === 'followers' ? 'follower_id' : 'following_id')
       .eq(type === 'followers' ? 'following_id' : 'follower_id', profile.id);
 
-    if (error || !followsData || followsData.length === 0) return;
-
+    if (!followsData || followsData.length === 0) return;
     const userIds = followsData.map((f: any) => type === 'followers' ? f.follower_id : f.following_id);
 
-    const { data: profilesData } = await supabase
-      .from('profiles')
-      .select('id, username, full_name, avatar_url')
-      .in('id', userIds);
-
-    if (profilesData) {
-      setModalData(profilesData);
-    }
+    const { data: profilesData } = await supabase.from('profiles').select('id, username, full_name, avatar_url').in('id', userIds);
+    if (profilesData) setModalData(profilesData);
   };
 
   const handleImageUpload = async (event: any, type: 'avatar_url' | 'header_url') => {
@@ -118,15 +109,12 @@ function ProfileContent() {
       setUploadingImage(true);
       const file = event.target.files[0];
       if (!file) return;
-
       const fileExt = file.name.split('.').pop();
       const fileName = `${profile.id}-${Math.random()}.${fileExt}`;
       const { error: uploadError } = await supabase.storage.from('media').upload(`${type}/${fileName}`, file);
       if (uploadError) throw uploadError;
-
       const { data } = supabase.storage.from('media').getPublicUrl(`${type}/${fileName}`);
       await supabase.from('profiles').update({ [type]: data.publicUrl }).eq('id', profile.id);
-      
       setProfile((prev: any) => ({ ...prev, [type]: data.publicUrl }));
       toast.success("Image updated!");
     } catch (error: any) { toast.error(error.message); } finally { setUploadingImage(false); }
@@ -144,6 +132,40 @@ function ProfileContent() {
   const handleLogout = async () => {
     await supabase.auth.signOut();
     router.push("/login");
+  };
+
+  const handleDeleteAccount = async () => {
+    setIsDeleting(true);
+    try {
+      // 1. Call our secure API to delete the Auth User (cascades to profiles, posts, etc.)
+      const res = await fetch('/api/delete-account', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: currentUser.id })
+      });
+
+      const data = await res.json();
+
+      if (data.error) throw new Error(data.error);
+
+      // 2. Log out the user and redirect
+      toast.success("Account deleted permanently.");
+      await supabase.auth.signOut();
+      router.push("/login");
+      
+    } catch (error: any) {
+      toast.error("Failed to delete account: " + error.message);
+      setIsDeleting(false);
+    }
+  };
+
+  const handleDeletePost = async (postId: number) => {
+    if (!confirm("Are you sure you want to delete this post?")) return;
+    const { error } = await supabase.from("posts").delete().eq("id", postId);
+    if (!error) {
+      setPosts(prev => prev.filter(p => p.id !== postId));
+      toast.success("Post deleted.");
+    }
   };
 
   const formatTime = (dateString: string) => {
@@ -164,7 +186,6 @@ function ProfileContent() {
       
       <div className="w-full max-w-[600px] mx-auto border-r border-l border-gray-800 min-h-screen pb-20 bg-black">
         
-        {/* HEADER WITH THREE DOTS MENU */}
         <div className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-20 flex items-center justify-between">
           <div className="flex items-center gap-4">
             <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition"><ArrowLeft size={20} className="text-white" /></Link>
@@ -174,7 +195,6 @@ function ProfileContent() {
             </div>
           </div>
 
-          {/* NEW: Three Dots Menu for Logout/Report */}
           <div className="relative">
             <button onClick={() => setShowSettingsMenu(!showSettingsMenu)} className="hover:bg-gray-900 p-2 rounded-full transition text-white">
               <MoreHorizontal size={20} />
@@ -182,10 +202,15 @@ function ProfileContent() {
             
             {showSettingsMenu && (
               <div className="absolute right-0 top-12 w-48 bg-black border border-gray-800 rounded-xl shadow-2xl z-50 py-1">
-                <button onClick={() => { toast.success("Feedback submitted. Thank you!"); setShowSettingsMenu(false); }} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3">
+                <button onClick={() => { toast.success("Feedback submitted."); setShowSettingsMenu(false); }} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3">
                   <Flag size={18} /> Report Feedback
                 </button>
-                <button onClick={handleLogout} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3">
+                {isOwnProfile && (
+                  <button onClick={() => { setShowSettingsMenu(false); setShowDeleteModal(true); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3 border-t border-gray-800">
+                    <Trash2 size={18} /> Delete Account
+                  </button>
+                )}
+                <button onClick={handleLogout} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3 border-t border-gray-800">
                   <LogOut size={18} /> Log out
                 </button>
               </div>
@@ -193,7 +218,6 @@ function ProfileContent() {
           </div>
         </div>
 
-        {/* PROFILE INFO */}
         <div className="h-48 bg-gray-800 relative">
           {profile?.header_url && <img src={profile.header_url} className="w-full h-full object-cover" />}
         </div>
@@ -241,15 +265,22 @@ function ProfileContent() {
           </div>
         </div>
 
-        {/* POSTS */}
         <div>
           {posts.map((post) => (
-            <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition">
+            <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition group">
               <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden"><img src={profile?.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" /></div>
-              <div className="w-full">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-white">{profile?.full_name}</span>
-                  <span className="text-gray-500 text-sm">@{profile?.username} · {formatTime(post.created_at)}</span>
+              <div className="w-full relative">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-white">{profile?.full_name}</span>
+                    <span className="text-gray-500 text-sm">@{profile?.username} · {formatTime(post.created_at)}</span>
+                  </div>
+                  {/* DELETE POST BUTTON (Only visible on your own posts) */}
+                  {isOwnProfile && (
+                    <button onClick={() => handleDeletePost(post.id)} className="text-gray-500 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                 </div>
                 {post.content && <p className="mt-1 text-[15px] text-white leading-relaxed">{post.content}</p>}
                 {post.image_url && <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800"><img src={post.image_url} alt="Post" className="w-full object-cover" /></div>}
@@ -257,6 +288,31 @@ function ProfileContent() {
             </div>
           ))}
         </div>
+
+        {/* DELETE ACCOUNT MODAL */}
+        {showDeleteModal && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
+            <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+              <div className="flex flex-col items-center text-center">
+                <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mb-4">
+                  <AlertTriangle size={32} className="text-red-500" />
+                </div>
+                <h2 className="text-2xl font-bold text-white mb-2">Delete Account?</h2>
+                <p className="text-gray-400 mb-6">
+                  This will permanently delete your account, all your posts, likes, and messages. This action cannot be undone.
+                </p>
+                <div className="flex gap-3 w-full">
+                  <button onClick={() => setShowDeleteModal(false)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">
+                    Cancel
+                  </button>
+                  <button onClick={handleDeleteAccount} disabled={isDeleting} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50">
+                    {isDeleting ? "Deleting..." : "Yes, Delete"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* FOLLOWERS / FOLLOWING MODAL */}
         {showFollowersModal && (
@@ -320,7 +376,6 @@ function ProfileContent() {
         )}
       </div>
 
-      {/* NEW: MOBILE BOTTOM NAVIGATION BAR */}
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} /></Link>
         <Link href="/explore"><Search size={26} /></Link>
