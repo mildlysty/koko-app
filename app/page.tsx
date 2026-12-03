@@ -116,6 +116,7 @@ export default function HomePage() {
   
   const seenNotifications = useRef<Set<string>>(new Set());
   const unreadCount = notifications.filter(n => !n.is_read).length;
+  const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
@@ -296,6 +297,71 @@ export default function HomePage() {
     const { data } = await supabase.from("notifications").select("*").eq("user_id", session.user.id).order("created_at", { ascending: false });
     if (data) setNotifications(data);
   };
+
+  // Load the current user's unread message count.
+  const fetchUnreadMessageCount = async () => {
+    if (!userId) return;
+
+    const { count, error } = await supabase
+      .from("messages")
+      .select("*", { count: "exact", head: true })
+      .eq("receiver_id", userId)
+      .eq("is_read", false);
+
+    if (error) {
+      console.error("Unread messages count error:", error);
+      return;
+    }
+
+    setUnreadMessageCount(count || 0);
+  };
+
+  // Keep the homepage badge and message popup updated in real time.
+  useEffect(() => {
+    if (!userId) return;
+
+    fetchUnreadMessageCount();
+
+    const messageChannel = supabase
+      .channel(`homepage-messages-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `receiver_id=eq.${userId}`,
+        },
+        async () => {
+          await fetchUnreadMessageCount();
+
+          toast.message("New message", {
+            description: "You received a new message.",
+            action: {
+              label: "Open Chat",
+              onClick: () => router.push("/messages"),
+            },
+          });
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+          filter: `receiver_id=eq.${userId}`,
+        },
+        () => {
+          fetchUnreadMessageCount();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(messageChannel);
+    };
+  }, [userId, router]);
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -482,11 +548,28 @@ export default function HomePage() {
               <Link href="/explore" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Search size={26} /> <span className="hidden lg:block">Explore</span></Link>
               
               <Link href="/notifications" className="relative p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
-                <div className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-5 h-5 flex items-center justify-center rounded-full">{unreadCount}</span>}</div>
+                <div className="relative">
+                  <Bell size={26} />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-2 -right-2 bg-green-500 text-black text-[10px] font-bold min-w-5 h-5 px-1 flex items-center justify-center rounded-full">
+                      {unreadCount > 20 ? "20+" : unreadCount}
+                    </span>
+                  )}
+                </div>
                 <span className="hidden lg:block">Notifications</span>
               </Link>
 
-              <Link href="/messages" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Mail size={26} /> <span className="hidden lg:block">Messages</span></Link>
+              <Link href="/messages" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition">
+                <div className="relative">
+                  <Mail size={26} />
+                  {unreadMessageCount > 0 && (
+                    <span className="absolute -top-2 -right-2 bg-blue-500 text-white text-[10px] font-bold min-w-5 h-5 px-1 flex items-center justify-center rounded-full">
+                      {unreadMessageCount > 20 ? "20+" : unreadMessageCount}
+                    </span>
+                  )}
+                </div>
+                <span className="hidden lg:block">Messages</span>
+              </Link>
               <Link href="/bookmarks" className="p-3 hover:bg-gray-900 rounded-full lg:rounded-xl cursor-pointer flex items-center gap-4 text-gray-300 w-fit lg:w-full transition"><Bookmark size={26} /> <span className="hidden lg:block">Bookmarks</span></Link>
               
               {userProfile && (
@@ -790,8 +873,22 @@ export default function HomePage() {
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} className="text-green-500" /></Link>
         <Link href="/explore"><Search size={26} className="hover:text-white transition" /></Link>
-        <Link href="/notifications" className="relative"><Bell size={26} />{unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-green-500 text-black text-xs font-bold w-4 h-4 flex items-center justify-center rounded-full">{unreadCount}</span>}</Link>
-        <Link href="/messages"><Mail size={26} className="hover:text-white transition" /></Link>
+        <Link href="/notifications" className="relative">
+          <Bell size={26} />
+          {unreadCount > 0 && (
+            <span className="absolute -top-2 -right-2 bg-green-500 text-black text-[10px] font-bold min-w-4 h-4 px-1 flex items-center justify-center rounded-full">
+              {unreadCount > 20 ? "20+" : unreadCount}
+            </span>
+          )}
+        </Link>
+        <Link href="/messages" className="relative">
+          <Mail size={26} className="hover:text-white transition" />
+          {unreadMessageCount > 0 && (
+            <span className="absolute -top-2 -right-2 bg-blue-500 text-white text-[10px] font-bold min-w-4 h-4 px-1 flex items-center justify-center rounded-full">
+              {unreadMessageCount > 20 ? "20+" : unreadMessageCount}
+            </span>
+          )}
+        </Link>
         {userProfile && <Link href={`/profile/${userProfile.username}`}><User size={26} className="hover:text-white transition" /></Link>}
       </nav>
     </>
