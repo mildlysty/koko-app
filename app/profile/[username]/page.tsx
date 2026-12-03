@@ -3,7 +3,11 @@
 import { useState, useEffect, Suspense } from "react";
 import { supabase } from "../../supabase"; 
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail, MoreHorizontal, LogOut, Flag, Home as HomeIcon, Search, Bell, User, Bookmark, Trash2, AlertTriangle } from "lucide-react";
+import { 
+  ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail, 
+  MoreHorizontal, LogOut, Flag, Home as HomeIcon, Search, Bell, User, 
+  Bookmark, Trash2, AlertTriangle 
+} from "lucide-react";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
 
@@ -40,11 +44,11 @@ function ProfileContent() {
   const router = useRouter();
 
   useEffect(() => {
-    fetchProfileData();
+    if (username) fetchProfileData();
 
     const channel = supabase.channel('live-follows')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'follows' }, () => {
-        fetchProfileData(); 
+        if (username) fetchProfileData(); 
         if (showFollowersModal) openFollowList(modalType);
       })
       .subscribe();
@@ -56,24 +60,53 @@ function ProfileContent() {
     const { data: { session } } = await supabase.auth.getSession();
     if (session) setCurrentUser(session.user);
     
-    const { data: profileData } = await supabase.from("profiles").select("*").eq("username", username).single();
-    if (!profileData) return router.push("/");
+    // FIX: Case-insensitive fetch using ilike to prevent redirect to home on profile click
+    const { data: profileData } = await supabase
+      .from("profiles")
+      .select("*")
+      .ilike("username", username) 
+      .single();
+    
+    if (!profileData) { 
+      setLoading(false);
+      toast.error("User not found");
+      return; 
+    }
     
     setProfile(profileData);
     setEditName(profileData.full_name || "");
     setEditBio(profileData.bio || "");
 
     if (session && session.user.id !== profileData.id) {
-      const { data: followData } = await supabase.from("follows").select("*").eq("follower_id", session.user.id).eq("following_id", profileData.id).single();
+      const { data: followData } = await supabase
+        .from("follows")
+        .select("*")
+        .eq("follower_id", session.user.id)
+        .eq("following_id", profileData.id)
+        .single();
       setIsFollowing(!!followData);
     }
 
-    const { count: followers } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profileData.id);
-    const { count: following } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profileData.id);
+    const { count: followers } = await supabase
+      .from('follows')
+      .select('*', { count: 'exact', head: true })
+      .eq('following_id', profileData.id);
+      
+    const { count: following } = await supabase
+      .from('follows')
+      .select('*', { count: 'exact', head: true })
+      .eq('follower_id', profileData.id);
+      
     setFollowersCount(followers || 0);
     setFollowingCount(following || 0);
 
-    const { data: postsData } = await supabase.from("posts").select("*").eq("user_name", profileData.username).order("created_at", { ascending: false });
+    // FIX: Fetch posts using user_id instead of user_name
+    const { data: postsData } = await supabase
+      .from("posts")
+      .select("*")
+      .eq("user_id", profileData.id)
+      .order("created_at", { ascending: false });
+      
     if (postsData) setPosts(postsData);
     setLoading(false);
   };
@@ -83,9 +116,13 @@ function ProfileContent() {
     if (isFollowing) {
       await supabase.from("follows").delete().match({ follower_id: currentUser.id, following_id: profile.id });
       toast.success(`Unfollowed @${profile.username}`);
+      setIsFollowing(false);
+      setFollowersCount(prev => Math.max(0, prev - 1));
     } else {
       await supabase.from("follows").insert([{ follower_id: currentUser.id, following_id: profile.id }]);
       toast.success(`Followed @${profile.username}`);
+      setIsFollowing(true);
+      setFollowersCount(prev => prev + 1);
     }
   };
 
@@ -120,7 +157,11 @@ function ProfileContent() {
       await supabase.from('profiles').update({ [type]: data.publicUrl }).eq('id', profile.id);
       setProfile((prev: any) => ({ ...prev, [type]: data.publicUrl }));
       toast.success("Image updated!");
-    } catch (error: any) { toast.error(error.message); } finally { setUploadingImage(false); }
+    } catch (error: any) { 
+      toast.error(error.message); 
+    } finally { 
+      setUploadingImage(false); 
+    }
   };
 
   const saveProfileChanges = async () => {
@@ -180,8 +221,13 @@ function ProfileContent() {
     return `${Math.floor(diffInSeconds / 86400)}d`;
   };
 
-  if (loading) return <div className="p-8 text-center text-white min-h-screen bg-black">Loading...</div>;
-  if (!profile) return <div className="p-8 text-center text-white min-h-screen bg-black">User not found.</div>;
+  if (loading) return <div className="p-8 text-center text-white min-h-screen bg-black">Loading profile...</div>;
+  if (!profile) return (
+    <div className="p-8 text-center text-white min-h-screen bg-black flex flex-col items-center justify-center">
+      <h2 className="text-2xl font-bold mb-4">User not found</h2>
+      <Link href="/" className="text-green-500 hover:underline">Go back home</Link>
+    </div>
+  );
 
   const isOwnProfile = currentUser && profile && currentUser.id === profile.id;
 
@@ -191,9 +237,12 @@ function ProfileContent() {
       
       <div className="w-full max-w-[600px] mx-auto border-r border-l border-gray-800 min-h-screen pb-20 bg-black">
         
+        {/* Header */}
         <div className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-20 flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition"><ArrowLeft size={20} className="text-white" /></Link>
+            <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition">
+              <ArrowLeft size={20} className="text-white" />
+            </Link>
             <div>
               <h2 className="text-xl font-bold text-white">{profile?.full_name}</h2>
               <p className="text-gray-500 text-sm">{posts.length} posts</p>
@@ -223,13 +272,15 @@ function ProfileContent() {
           </div>
         </div>
 
+        {/* Header Image */}
         <div className="h-48 bg-gray-800 relative">
-          {profile?.header_url && <img src={profile.header_url} className="w-full h-full object-cover" />}
+          {profile?.header_url && <img src={profile.header_url} alt="Header" className="w-full h-full object-cover" />}
         </div>
 
+        {/* Profile Info */}
         <div className="px-4 relative flex justify-between items-end">
           <div className="w-32 h-32 rounded-full border-4 border-black bg-gray-700 absolute -top-16 overflow-hidden">
-            <img src={profile?.avatar_url || "/logo.png"} className="w-full h-full object-cover" />
+            <img src={profile?.avatar_url || "/logo.png"} alt="Avatar" className="w-full h-full object-cover" />
           </div>
           
           <div className="ml-auto mt-3 flex gap-2">
@@ -270,10 +321,13 @@ function ProfileContent() {
           </div>
         </div>
 
+        {/* User Posts */}
         <div>
           {posts.map((post) => (
             <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition group cursor-pointer block">
-              <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden"><img src={profile?.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" /></div>
+              <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden">
+                <img src={profile?.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
+              </div>
               <div className="w-full relative">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -286,13 +340,17 @@ function ProfileContent() {
                     </button>
                   )}
                 </div>
-                {post.content && <p className="mt-1 text-[15px] text-white leading-relaxed">{post.content}</p>}
+                {post.content && <p className="mt-1 text-[15px] text-white leading-relaxed whitespace-pre-wrap">{post.content}</p>}
                 {post.image_url && <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800"><img src={post.image_url} alt="Post" className="w-full object-cover" /></div>}
               </div>
             </Link>
           ))}
+          {posts.length === 0 && (
+             <div className="p-8 text-center text-gray-500">No posts yet.</div>
+          )}
         </div>
 
+        {/* Modals */}
         {showDeleteModal && (
           <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
             <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl">
@@ -301,16 +359,10 @@ function ProfileContent() {
                   <AlertTriangle size={32} className="text-red-500" />
                 </div>
                 <h2 className="text-2xl font-bold text-white mb-2">Delete Account?</h2>
-                <p className="text-gray-400 mb-6">
-                  This will permanently delete your account, all your posts, likes, and messages. This action cannot be undone.
-                </p>
+                <p className="text-gray-400 mb-6">This will permanently delete your account, all your posts, likes, and messages. This action cannot be undone.</p>
                 <div className="flex gap-3 w-full">
-                  <button onClick={() => setShowDeleteModal(false)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">
-                    Cancel
-                  </button>
-                  <button onClick={handleDeleteAccount} disabled={isDeleting} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50">
-                    {isDeleting ? "Deleting..." : "Yes, Delete"}
-                  </button>
+                  <button onClick={() => setShowDeleteModal(false)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">Cancel</button>
+                  <button onClick={handleDeleteAccount} disabled={isDeleting} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50">{isDeleting ? "Deleting..." : "Yes, Delete"}</button>
                 </div>
               </div>
             </div>
@@ -325,16 +377,10 @@ function ProfileContent() {
                   <AlertTriangle size={32} className="text-red-500" />
                 </div>
                 <h2 className="text-2xl font-bold text-white mb-2">Delete Post?</h2>
-                <p className="text-gray-400 mb-6">
-                  This will permanently delete your post. This action cannot be undone.
-                </p>
+                <p className="text-gray-400 mb-6">This will permanently delete your post. This action cannot be undone.</p>
                 <div className="flex gap-3 w-full">
-                  <button onClick={() => setPostToDelete(null)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">
-                    Cancel
-                  </button>
-                  <button onClick={confirmDeletePost} disabled={isDeletingPost} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50">
-                    {isDeletingPost ? "Deleting..." : "Delete"}
-                  </button>
+                  <button onClick={() => setPostToDelete(null)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">Cancel</button>
+                  <button onClick={confirmDeletePost} disabled={isDeletingPost} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50">{isDeletingPost ? "Deleting..." : "Delete"}</button>
                 </div>
               </div>
             </div>
@@ -372,7 +418,7 @@ function ProfileContent() {
                   <button onClick={() => setIsEditing(false)} className="text-white hover:bg-gray-800 p-2 rounded-full transition"><X size={20} /></button>
                   <h2 className="text-xl font-bold text-white">Edit Profile</h2>
                 </div>
-                <button onClick={saveProfileChanges} disabled={uploadingImage} className="bg-white text-black font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition">Save</button>
+                <button onClick={saveProfileChanges} disabled={uploadingImage} className="bg-white text-black font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition">{uploadingImage ? "Saving..." : "Save"}</button>
               </div>
               <div className="p-4 space-y-4 overflow-y-auto">
                 <div className="h-32 bg-gray-800 rounded-xl relative group overflow-hidden border border-gray-700">
@@ -401,6 +447,7 @@ function ProfileContent() {
         )}
       </div>
 
+      {/* Mobile Bottom Nav */}
       <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
         <Link href="/"><HomeIcon size={26} /></Link>
         <Link href="/explore"><Search size={26} /></Link>
@@ -412,6 +459,11 @@ function ProfileContent() {
   );
 }
 
+// THIS IS THE FIX FOR THE BLACK SCREEN - DO NOT REMOVE SUSPENSE
 export default function DynamicProfilePage() {
-  return <Suspense fallback={<div className="p-8 text-center text-white bg-black min-h-screen">Loading...</div>}><ProfileContent /></Suspense>;
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-white bg-black min-h-screen flex items-center justify-center">Loading Profile...</div>}>
+      <ProfileContent />
+    </Suspense>
+  );
 }
