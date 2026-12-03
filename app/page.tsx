@@ -62,9 +62,9 @@ export default function HomePage() {
   const [isPosting, setIsPosting] = useState(false);
   
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false); // For infinite scroll
-  const [hasMore, setHasMore] = useState(true); // For infinite scroll
-  const [page, setPage] = useState(0); // For infinite scroll
+  const [loadingMore, setLoadingMore] = useState(false); 
+  const [hasMore, setHasMore] = useState(true); 
+  const [page, setPage] = useState(0); 
   
   const [userProfile, setUserProfile] = useState<any>(null);
   const [userId, setUserId] = useState<string | null>(null);
@@ -74,6 +74,7 @@ export default function HomePage() {
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [bookmarkedPosts, setBookmarkedPosts] = useState<number[]>([]);
   const [postToDelete, setPostToDelete] = useState<number | null>(null);
+  const [isDeletingPost, setIsDeletingPost] = useState(false); // Added state for button
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
   const [trends, setTrends] = useState<{tag: string, count: number}[]>([]);
@@ -91,7 +92,6 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // 🔥 INFINITE SCROLL OBSERVER 🔥
   const observerTarget = useRef(null);
   
   const loadMorePosts = useCallback(async () => {
@@ -109,9 +109,8 @@ export default function HomePage() {
       .range(from, to);
       
     if (!error && data) {
-      if (data.length < POSTS_PER_PAGE) setHasMore(false); // No more posts
+      if (data.length < POSTS_PER_PAGE) setHasMore(false); 
       
-      // Fetch profiles to merge with new posts
       const { data: profilesData } = await supabase.from('profiles').select('id, username, full_name, avatar_url');
       
       const formattedData = data.map(post => {
@@ -160,13 +159,7 @@ export default function HomePage() {
 
     const channel = supabase.channel('realtime-feed')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        if (payload.eventType === 'INSERT') {
-           // Instantly add new post to top of feed
-           fetchInitialPosts(); 
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => {
-         // Optional: Optimize by just updating the specific post instead of full refetch
+        if (payload.eventType === 'INSERT') fetchInitialPosts(); 
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload) => {
          if (payload.new.id === userId) {
@@ -202,7 +195,7 @@ export default function HomePage() {
       .from("posts")
       .select(`*, likes (user_id), replies (count), reposts (user_id)`)
       .order("created_at", { ascending: false })
-      .range(0, 19); // Only fetch first 20
+      .range(0, 19); 
       
     if (error) {
       toast.error("Failed to load feed.");
@@ -296,7 +289,7 @@ export default function HomePage() {
     if (!error) { 
        setNewPost(""); setImageFile(null); setImagePreview(null); 
        toast.success("Published!"); 
-       fetchInitialPosts(); // Reload top of feed instantly
+       fetchInitialPosts(); 
     }
     setIsPosting(false);
   };
@@ -394,23 +387,25 @@ export default function HomePage() {
     }
   };
 
-  // 🔥 FIXED DELETE LOGIC 🔥
+  // 🔥 FIXED DELETE POST FUNCTION 🔥
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
+    setIsDeletingPost(true);
     
     // 1. Delete from database
     const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
     
     if (error) {
-      toast.error("Failed to delete post.");
+      toast.error("Failed to delete: " + error.message);
     } else {
-      // 2. Remove from UI instantly
+      // 2. Instantly remove from UI
       setPosts(prev => prev.filter(p => p.id !== postToDelete));
       toast.success("Post deleted.");
     }
     
     // 3. Close modal
     setPostToDelete(null);
+    setIsDeletingPost(false);
   };
 
   const handleMute = async (e: React.MouseEvent, targetUserId: string) => { e.preventDefault(); e.stopPropagation(); if (!userId) return; await supabase.from('mutes').insert([{ user_id: userId, muted_user_id: targetUserId }]); setMutedUsers([...mutedUsers, targetUserId]); setActiveMenu(null); toast.success("User muted."); };
@@ -697,6 +692,35 @@ export default function HomePage() {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🔥 DELETE POST CONFIRMATION MODAL 🔥 */}
+      {postToDelete && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
+          <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="flex flex-col items-center text-center">
+              <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mb-4">
+                <Trash2 size={32} className="text-red-500" />
+              </div>
+              <h2 className="text-2xl font-bold text-white mb-2">Delete Post?</h2>
+              <p className="text-gray-400 mb-6">
+                This will permanently delete your post. This action cannot be undone.
+              </p>
+              <div className="flex gap-3 w-full">
+                <button onClick={() => setPostToDelete(null)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">
+                  Cancel
+                </button>
+                <button 
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); confirmDeletePost(); }} 
+                  disabled={isDeletingPost} 
+                  className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50"
+                >
+                  {isDeletingPost ? "Deleting..." : "Delete"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
