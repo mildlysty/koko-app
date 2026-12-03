@@ -15,7 +15,7 @@ function ProfileContent() {
   const params = useParams();
   const rawUsername = params.username as string;
   
-  // FIX: Clean the username from the URL (remove spaces, decode URI)
+  // 🔥 FIX 1: Clean the URL. Removes the "%20" and spaces.
   const username = decodeURIComponent(rawUsername).replace(/\s+/g, '');
   
   const [profile, setProfile] = useState<any>(null);
@@ -63,7 +63,7 @@ function ProfileContent() {
     const { data: { session } } = await supabase.auth.getSession();
     if (session) setCurrentUser(session.user);
     
-    // Fetch profile case-insensitively using the cleaned username
+    // 🔥 FIX 2: Use .ilike() so it ignores capitalization
     const { data: profileData } = await supabase
       .from("profiles")
       .select("*")
@@ -102,7 +102,7 @@ function ProfileContent() {
     setFollowersCount(followers || 0);
     setFollowingCount(following || 0);
 
-    // Fetch posts by user_id for accuracy
+    // 🔥 FIX 3: Fetch posts by user_id (not user_name) to guarantee they show up
     const { data: postsData } = await supabase
       .from("posts")
       .select("*")
@@ -264,7 +264,7 @@ function ProfileContent() {
                   <Flag size={18} /> Report Feedback
                 </button>
                 
-                {/* 🔥 ONLY SHOW THESE IF IT IS YOUR OWN PROFILE 🔥 */}
+                {/* 🔥 FIX 4: Only show Logout/Delete if it is YOUR profile 🔥 */}
                 {isOwnProfile && (
                   <>
                     <button onClick={() => { setShowSettingsMenu(false); setShowDeleteModal(true); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3 border-t border-gray-800">
@@ -468,7 +468,6 @@ function ProfileContent() {
   );
 }
 
-// THIS IS THE FIX FOR THE BLACK SCREEN - DO NOT REMOVE SUSPENSE
 export default function DynamicProfilePage() {
   return (
     <Suspense fallback={<div className="p-8 text-center text-white bg-black min-h-screen flex items-center justify-center">Loading Profile...</div>}>
