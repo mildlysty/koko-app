@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark } from "lucide-react";
+import { Home as HomeIcon, Search, Bell, Mail, User, Image as ImageIcon, LogOut, X, Heart, Repeat, Send, BarChart2, MoreHorizontal, Trash2, VolumeX, ShieldAlert, Flag, Share, Bookmark, Copy } from "lucide-react";
 import { supabase } from "./supabase";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -57,6 +57,9 @@ export default function HomePage() {
   const [bookmarkedPosts, setBookmarkedPosts] = useState<number[]>([]);
   const [postToDelete, setPostToDelete] = useState<number | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  
+  // SHARE MODAL STATE
+  const [sharePost, setSharePost] = useState<any>(null);
 
   const [trends, setTrends] = useState<{tag: string, count: number}[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
@@ -278,28 +281,19 @@ export default function HomePage() {
     else { await supabase.from("bookmarks").insert([{ post_id: postId, user_id: userId }]); toast.success("Added to Bookmarks"); }
   };
 
-  const handleShare = async (e: React.MouseEvent, post: any) => {
+  // --- TRIGGERS THE SHARE MODAL ---
+  const handleShare = (e: React.MouseEvent, post: any) => {
     e.preventDefault(); e.stopPropagation();
-    const url = `${window.location.origin}/post/${post.id}`;
-    if (navigator.share) {
-      try { await navigator.share({ title: `${post.user_name} on KOKO`, text: post.content || "Check out this post on KOKO!", url }); } catch (err) {}
-    } else {
-      await navigator.clipboard.writeText(url);
-      toast.success("Link copied to clipboard!");
-    }
+    setSharePost(post);
   };
 
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
-    
-    // Instantly remove from UI for a snappy feel
     setPosts(prev => prev.filter(p => p.id !== postToDelete));
-    
     const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
-    
     if (error) {
       toast.error("Failed to delete post. Please try again.");
-      fetchPosts(true); // Revert the UI if the database failed
+      fetchPosts(true); 
     } else {
       toast.success("Post deleted.");
     }
@@ -319,6 +313,11 @@ export default function HomePage() {
     if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m`;
     if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h`;
     return `${Math.floor(diffInSeconds / 86400)}d`;
+  };
+
+  const getShareUrl = () => {
+    if (!sharePost) return "";
+    return `${window.location.origin}/post/${sharePost.id}`;
   };
 
   return (
@@ -467,11 +466,12 @@ export default function HomePage() {
                   )}
                   
                   <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
-                    <div className="flex items-center gap-1 text-sm"><Mail size={18}/> <span>{post.replies?.length || 0}</span></div>
+                    <button onClick={(e) => openReplyModal(e, post)} className="transition flex items-center gap-1 text-sm hover:text-blue-400"><Mail size={18}/> <span>{post.replies?.length || 0}</span></button>
                     <button onClick={(e) => handleRepost(e, post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><Repeat size={18}/> <span>{post.reposts?.length || 0}</span></button>
                     <button onClick={(e) => handleLike(e, post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /> <span>{formatNumber(post.likes?.length || 0)}</span></button>
                     <div className="flex items-center gap-1 text-sm"><BarChart2 size={18}/> <span>{formatNumber(post.views || 0)}</span></div>
                     <button onClick={(e) => handleBookmark(e, post.id, isBookmarked)} className={`transition flex items-center gap-1 text-sm group ${isBookmarked ? "text-green-500" : "hover:text-green-500"}`}><Bookmark size={18} fill={isBookmarked ? "currentColor" : "none"}/></button>
+                    <button onClick={(e) => handleShare(e, post)} className="transition flex items-center gap-1 text-sm group hover:text-blue-400"><Share size={18}/></button>
                   </div>
                 </div>
               </Link>
@@ -582,6 +582,40 @@ export default function HomePage() {
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SHARE MODAL */}
+      {sharePost && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4" onClick={() => setSharePost(null)}>
+          <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-sm shadow-2xl p-6" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-6">
+              <h2 className="text-xl font-bold text-white">Share Post</h2>
+              <button onClick={() => setSharePost(null)} className="text-gray-400 hover:text-white bg-gray-800 p-1.5 rounded-full transition"><X size={18}/></button>
+            </div>
+            
+            <div className="space-y-3">
+              <button onClick={() => { navigator.clipboard.writeText(getShareUrl()); toast.success("Copied to clipboard!"); setSharePost(null); }} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-gray-700 p-2 rounded-full"><Copy size={20} className="text-white"/></div>
+                <span className="font-bold text-white">Copy Link</span>
+              </button>
+
+              <button onClick={() => { window.open(`https://twitter.com/intent/tweet?url=${encodeURIComponent(getShareUrl())}&text=${encodeURIComponent("Check out this post on KOKO!")}`, '_blank'); setSharePost(null); }} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-black p-2 rounded-full border border-gray-700"><span className="text-white font-bold text-lg leading-none">𝕏</span></div>
+                <span className="font-bold text-white">Share to X</span>
+              </button>
+
+              <button onClick={() => { window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(getShareUrl())}`, '_blank'); setSharePost(null); }} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-blue-600 p-2 rounded-full"><span className="text-white font-bold text-lg leading-none">f</span></div>
+                <span className="font-bold text-white">Share to Facebook</span>
+              </button>
+
+              <button onClick={() => { window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent("Check out this post on KOKO! " + getShareUrl())}`, '_blank'); setSharePost(null); }} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-green-500 p-2 rounded-full"><span className="text-white font-bold text-lg leading-none">w</span></div>
+                <span className="font-bold text-white">Share to WhatsApp</span>
+              </button>
             </div>
           </div>
         </div>

@@ -3,10 +3,10 @@
 import { useState, useEffect, Suspense } from "react";
 import { supabase } from "../../supabase";
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, Heart, Repeat, Share, BarChart2, Mail, Send, CheckCheck } from "lucide-react";
+import { ArrowLeft, Heart, Repeat, Share, BarChart2, Mail, Send, X, Copy } from "lucide-react"; // Added X and Copy
 import Link from "next/link";
 import { toast } from "sonner";
-import EmojiButton from "../../components/EmojiPicker"; // Import the emoji picker
+import EmojiButton from "../../components/EmojiPicker";
 
 function PostDetailsContent() {
   const params = useParams();
@@ -19,11 +19,13 @@ function PostDetailsContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isReplying, setIsReplying] = useState(false);
+  
+  // SHARE MODAL STATE
+  const [showShareModal, setShowShareModal] = useState(false);
 
   useEffect(() => {
     init();
     
-    // Subscribe to new replies in real-time
     const channel = supabase.channel(`post-replies-${postId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'replies', filter: `post_id=eq.${postId}` }, () => {
         fetchReplies();
@@ -70,6 +72,27 @@ function PostDetailsContent() {
     toast.success("Reply posted!");
   };
 
+  // --- SHARE FUNCTIONS ---
+  const postUrl = typeof window !== 'undefined' ? window.location.href : '';
+
+  const copyLink = () => {
+    navigator.clipboard.writeText(postUrl);
+    toast.success("Copied to clipboard!");
+    setShowShareModal(false);
+  };
+
+  const shareToX = () => {
+    window.open(`https://twitter.com/intent/tweet?url=${encodeURIComponent(postUrl)}&text=${encodeURIComponent("Check out this post on KOKO!")}`, '_blank');
+  };
+
+  const shareToFacebook = () => {
+    window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(postUrl)}`, '_blank');
+  };
+
+  const shareToWhatsApp = () => {
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent("Check out this post on KOKO! " + postUrl)}`, '_blank');
+  };
+
   if (loading) return <div className="p-8 text-center text-white min-h-screen bg-black">Loading post...</div>;
   if (!post) return <div className="p-8 text-center text-white min-h-screen bg-black">Post not found.</div>;
 
@@ -108,7 +131,12 @@ function PostDetailsContent() {
             <div className={`flex items-center gap-1 ${isRepostedByMe ? "text-green-500" : ""}`}><Repeat size={20}/> <span>{post.reposts?.length || 0}</span></div>
             <div className={`flex items-center gap-1 ${isLikedByMe ? "text-pink-500" : ""}`}><Heart size={20} fill={isLikedByMe ? "currentColor" : "none"}/> <span>{post.likes?.length || 0}</span></div>
             <BarChart2 size={20}/>
-            <Share size={20}/>
+            
+            {/* SHARE BUTTON WITH MODAL TRIGGER */}
+            <button onClick={() => setShowShareModal(true)} className="hover:text-blue-400 transition cursor-pointer">
+              <Share size={20}/>
+            </button>
+
           </div>
         </div>
       </div>
@@ -150,6 +178,40 @@ function PostDetailsContent() {
           </div>
         ))}
       </div>
+
+      {/* --- SHARE MODAL --- */}
+      {showShareModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4" onClick={() => setShowShareModal(false)}>
+          <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-sm shadow-2xl p-6" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-6">
+              <h2 className="text-xl font-bold text-white">Share Post</h2>
+              <button onClick={() => setShowShareModal(false)} className="text-gray-400 hover:text-white bg-gray-800 p-1.5 rounded-full transition"><X size={18}/></button>
+            </div>
+            
+            <div className="space-y-3">
+              <button onClick={copyLink} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-gray-700 p-2 rounded-full"><Copy size={20} className="text-white"/></div>
+                <span className="font-bold text-white">Copy Link</span>
+              </button>
+
+              <button onClick={shareToX} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-black p-2 rounded-full border border-gray-700"><span className="text-white font-bold text-lg leading-none">𝕏</span></div>
+                <span className="font-bold text-white">Share to X</span>
+              </button>
+
+              <button onClick={shareToFacebook} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-blue-600 p-2 rounded-full"><span className="text-white font-bold text-lg leading-none">f</span></div>
+                <span className="font-bold text-white">Share to Facebook</span>
+              </button>
+
+              <button onClick={shareToWhatsApp} className="w-full flex items-center gap-4 bg-gray-900 hover:bg-gray-800 p-4 rounded-xl transition border border-gray-800 hover:border-gray-700">
+                <div className="bg-green-500 p-2 rounded-full"><span className="text-white font-bold text-lg leading-none">w</span></div>
+                <span className="font-bold text-white">Share to WhatsApp</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
