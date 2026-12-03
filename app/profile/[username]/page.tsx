@@ -34,7 +34,6 @@ function ProfileContent() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Post Deletion State
   const [postToDelete, setPostToDelete] = useState<number | null>(null);
   const [isDeletingPost, setIsDeletingPost] = useState(false);
 
@@ -161,19 +160,14 @@ function ProfileContent() {
   const confirmDeletePost = async () => {
     if (!postToDelete) return;
     setIsDeletingPost(true);
-    
-    // Instantly remove from UI for a snappy feel
     setPosts(prev => prev.filter(p => p.id !== postToDelete));
-    
     const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
-    
     if (error) {
       toast.error("Failed to delete post.");
-      fetchProfileData(); // Revert if it fails
+      fetchProfileData();
     } else {
       toast.success("Post deleted.");
     }
-    
     setPostToDelete(null);
     setIsDeletingPost(false);
   };
@@ -187,6 +181,7 @@ function ProfileContent() {
   };
 
   if (loading) return <div className="p-8 text-center text-white min-h-screen bg-black">Loading...</div>;
+  if (!profile) return <div className="p-8 text-center text-white min-h-screen bg-black">User not found.</div>;
 
   const isOwnProfile = currentUser && profile && currentUser.id === profile.id;
 
@@ -277,7 +272,7 @@ function ProfileContent() {
 
         <div>
           {posts.map((post) => (
-            <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition group">
+            <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition group cursor-pointer block">
               <div className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden"><img src={profile?.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" /></div>
               <div className="w-full relative">
                 <div className="flex items-center justify-between">
@@ -286,7 +281,7 @@ function ProfileContent() {
                     <span className="text-gray-500 text-sm">@{profile?.username} · {formatTime(post.created_at)}</span>
                   </div>
                   {isOwnProfile && (
-                    <button onClick={() => setPostToDelete(post.id)} className="text-gray-500 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
+                    <button onClick={(e) => { e.preventDefault(); setPostToDelete(post.id); }} className="text-gray-500 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
                       <Trash2 size={16} />
                     </button>
                   )}
@@ -294,11 +289,10 @@ function ProfileContent() {
                 {post.content && <p className="mt-1 text-[15px] text-white leading-relaxed">{post.content}</p>}
                 {post.image_url && <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800"><img src={post.image_url} alt="Post" className="w-full object-cover" /></div>}
               </div>
-            </div>
+            </Link>
           ))}
         </div>
 
-        {/* DELETE ACCOUNT MODAL */}
         {showDeleteModal && (
           <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
             <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl">
@@ -323,7 +317,6 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* DELETE POST MODAL */}
         {postToDelete && (
           <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
             <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl">
@@ -348,7 +341,6 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* FOLLOWERS / FOLLOWING MODAL */}
         {showFollowersModal && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
             <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
@@ -372,7 +364,6 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* EDIT MODAL */}
         {isEditing && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-black border border-gray-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
