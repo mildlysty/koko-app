@@ -1,3 +1,4 @@
+
 @import "tailwindcss";
 
 :root {
@@ -12,15 +13,71 @@
   --font-mono: var(--font-geist-mono);
 }
 
-/* Force dark mode globally for the body */
+/* Global dark theme */
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
-  color-scheme: dark; /* Tells the browser to use dark scrollbars/inputs */
+  color-scheme: dark;
 }
 
-/* Ensure all text inputs are white so you can see what you type */
-input, textarea {
+/* Input styling */
+input,
+textarea {
   color: #ffffff;
+}
+
+/* =================================
+   KOKO CENTERED STARTUP LOGO
+================================= */
+
+.koko-startup {
+  position: fixed;
+  inset: 0;
+  z-index: 999999;
+  background: #000000;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  animation: koko-screen-appear 0.3s ease-out;
+}
+
+.koko-startup img {
+  width: 160px;
+  height: 160px;
+  object-fit: contain;
+
+  animation: koko-logo-pulse 1.5s ease-in-out infinite;
+}
+
+/* Gentle logo animation */
+@keyframes koko-logo-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+/* Smooth screen appearance */
+@keyframes koko-screen-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .koko-startup,
+  .koko-startup img {
+    animation: none;
+  }
 }
