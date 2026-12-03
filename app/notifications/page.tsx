@@ -23,8 +23,10 @@ export default function NotificationsPage() {
     if (!userId) return;
 
     const channel = supabase.channel('live-notifications-page')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
-        fetchNotifications();
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, (payload) => {
+        if (payload.new.type !== 'message') {
+          fetchNotifications();
+        }
       })
       .subscribe();
 
@@ -40,7 +42,7 @@ export default function NotificationsPage() {
     if (profile) setUserProfile(profile);
 
     await fetchNotifications();
-    await markAsRead(); // AUTO READ ON LOAD
+    // Note: We don't auto-mark as read anymore, so users can see what they missed.
   };
 
   const fetchNotifications = async () => {
@@ -54,6 +56,7 @@ export default function NotificationsPage() {
         actor:actor_id (username, full_name, avatar_url)
       `)
       .eq("user_id", session.user.id)
+      .neq("type", "message") // 🔥 Filter out messages
       .order("created_at", { ascending: false });
 
     if (data) {
@@ -67,13 +70,24 @@ export default function NotificationsPage() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
     
+    // 1. Mark as read
     await supabase.from("notifications")
       .update({ is_read: true })
       .eq("user_id", session.user.id)
-      .eq("is_read", false);
+      .eq("is_read", false)
+      .neq("type", "message");
       
-    setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    // 2. 🔥 INSTANT DELETE (Clean up database immediately)
+    await supabase.from("notifications")
+      .delete()
+      .eq("user_id", session.user.id)
+      .eq("is_read", true)
+      .neq("type", "message");
+
+    // 3. Clear UI
+    setNotifications([]);
     setUnreadCount(0);
+    toast.success("Notifications cleared!");
   };
 
   const getIcon = (type: string) => {
@@ -140,13 +154,12 @@ export default function NotificationsPage() {
             <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition text-white md:hidden"><ArrowLeft size={20} /></Link>
             <h2 className="text-xl font-bold text-white">Notifications</h2>
           </div>
-          {/* Button is now optional since it auto-reads, but nice to have for manual refresh */}
-          <button onClick={markAsRead} className="text-green-500 text-sm font-bold hover:underline">Mark all as read</button>
+          <button onClick={markAsRead} className="text-green-500 text-sm font-bold hover:underline">Clear all read</button>
         </div>
 
         <div>
           {notifications.length === 0 ? (
-            <div className="p-8 text-center text-gray-500">No notifications yet.</div>
+            <div className="p-8 text-center text-gray-500">No new notifications.</div>
           ) : (
             notifications.map((notif) => {
               const actorName = notif.actor?.full_name || "Someone";
@@ -155,7 +168,7 @@ export default function NotificationsPage() {
               
               return (
                 <Link 
-                  href={notif.type === 'message' ? `/messages?user=${actorUsername}` : notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
+                  href={notif.post_id ? `/post/${notif.post_id}` : `/profile/${actorUsername}`} 
                   key={notif.id} 
                   className={`p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition cursor-pointer ${!notif.is_read ? "bg-green-500/5" : ""}`}
                 >
@@ -172,7 +185,6 @@ export default function NotificationsPage() {
                       {notif.type === 'reply' && "replied to your post."}
                       {notif.type === 'follow' && "followed you."}
                       {notif.type === 'repost' && "reposted your post."}
-                      {notif.type === 'message' && "sent you a message."}
                     </p>
                   </div>
                 </Link>

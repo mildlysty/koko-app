@@ -24,14 +24,30 @@ function MessagesContent() {
   const searchParams = useSearchParams();
   const targetUsername = searchParams.get('user');
   
-  // Ref for the scrollable container
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     init();
   }, []);
 
-  // Listen for new messages globally to update the Inbox
+  // 🔥 AUTO CLEANUP: Delete messages older than 7 days on load
+  useEffect(() => {
+    if (!currentUser) return;
+    
+    const cleanupOldMessages = async () => {
+      const sevenDaysAgo = new Date();
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+      
+      // Delete messages older than 7 days (that belong to the user)
+      await supabase.from("messages")
+        .delete()
+        .or(`sender_id.eq.${currentUser.id},receiver_id.eq.${currentUser.id}`)
+        .lt("created_at", sevenDaysAgo.toISOString());
+    };
+    
+    cleanupOldMessages();
+  }, [currentUser]);
+
   useEffect(() => {
     if (!currentUser) return;
 
@@ -58,7 +74,6 @@ function MessagesContent() {
     return () => { supabase.removeChannel(inboxChannel); };
   }, [currentUser, selectedUser]);
 
-  // Listen for Read receipts
   useEffect(() => {
     if (!selectedUser || !currentUser) return;
     const readChannel = supabase.channel('read-receipts')
@@ -70,7 +85,6 @@ function MessagesContent() {
     return () => { supabase.removeChannel(readChannel); };
   }, [selectedUser, currentUser]);
 
-  // PRESENCE & TYPING INDICATORS
   useEffect(() => {
     if (!currentUser || !selectedUser) return;
 
@@ -139,9 +153,8 @@ function MessagesContent() {
       
     if (data) { 
       setMessages(data); 
-      // Wait for React to render the messages, then scroll to bottom instantly
       setTimeout(() => {
-        scrollToBottom(false); // false = instant jump on load
+        scrollToBottom(false);
       }, 50);
     }
   };
@@ -199,6 +212,7 @@ function MessagesContent() {
       console.error("Supabase Insert Error:", error);
       toast.error(`Failed to send: ${error.message}`);
     }
+    // 🔥 NOTIFICATION INSERT REMOVED (Messages stay in Messages tab only)
   };
 
   const sortedProfiles = [...profiles].sort((a, b) => {
@@ -211,7 +225,6 @@ function MessagesContent() {
     <div className="flex justify-center mx-auto h-screen max-h-screen max-w-[1265px] w-full bg-black overflow-hidden">
       <Toaster position="bottom-left" richColors />
       
-      {/* LEFT SIDEBAR: CHAT LIST */}
       <div className={`w-full md:w-[380px] border-r border-gray-800 flex-shrink-0 flex flex-col h-full ${selectedUser ? 'hidden md:flex' : 'flex'}`}>
         <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4 flex-shrink-0">
           <Link href="/" className="hover:bg-gray-800 p-2 rounded-full transition"><ArrowLeft size={20} className="text-white" /></Link>
@@ -250,11 +263,9 @@ function MessagesContent() {
         </div>
       </div>
 
-      {/* RIGHT SIDEBAR: CHAT WINDOW */}
       <div className={`flex-1 flex flex-col h-full ${!selectedUser ? 'hidden md:flex' : 'flex'}`}>
         {selectedUser ? (
           <>
-            {/* CHAT HEADER */}
             <header className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4 flex-shrink-0">
               <button onClick={() => setSelectedUser(null)} className="md:hidden text-white"><ArrowLeft size={20} /></button>
               <div className="relative">
@@ -269,7 +280,6 @@ function MessagesContent() {
               </div>
             </header>
 
-            {/* SCROLLABLE CHAT MESSAGES */}
             <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 space-y-4">
               {messages.map((msg, index) => {
                 const isMe = msg.sender_id === currentUser.id;
@@ -288,7 +298,6 @@ function MessagesContent() {
               })}
             </div>
 
-            {/* MESSAGE INPUT */}
             <form onSubmit={sendMessage} className="p-4 border-t border-gray-800 bg-black flex-shrink-0">
               <div className="flex gap-2">
                 <input 
@@ -320,4 +329,4 @@ export default function MessagesPage() {
       <MessagesContent />
     </Suspense>
   );
-}
+} 
