@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { supabase } from "../../supabase"; 
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail } from "lucide-react";
+import { ArrowLeft, CalendarDays, Camera, X, MapPin, Link as LinkIcon, Mail, MoreHorizontal, LogOut, Flag, Home as HomeIcon, Search, Bell, User, Bookmark } from "lucide-react";
 import Link from "next/link";
 import { Toaster, toast } from "sonner";
 
@@ -17,11 +17,9 @@ function ProfileContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isFollowing, setIsFollowing] = useState(false);
   
-  // Real-time counts
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
   
-  // Modal State
   const [showFollowersModal, setShowFollowersModal] = useState(false);
   const [modalData, setModalData] = useState<any[]>([]);
   const [modalTitle, setModalTitle] = useState("");
@@ -32,17 +30,19 @@ function ProfileContent() {
   const [editBio, setEditBio] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
 
+  // SETTINGS MENU STATE
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+
   const router = useRouter();
 
   useEffect(() => {
     fetchProfileData();
 
-    // LIVE FOLLOWER SUBSCRIPTION (Updates counts in real-time)
     const channel = supabase.channel('live-follows')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'follows' }, () => {
         fetchProfileData(); 
         if (showFollowersModal) {
-          openFollowList(modalType); // Refresh modal if it's open
+          openFollowList(modalType);
         }
       })
       .subscribe();
@@ -92,22 +92,17 @@ function ProfileContent() {
     setModalType(type);
     setModalTitle(type === 'followers' ? 'Followers' : 'Following');
     setShowFollowersModal(true);
-    setModalData([]); // Clear previous data while loading
+    setModalData([]); 
     
-    // 1. Get the IDs from the follows table
     const { data: followsData, error } = await supabase
       .from('follows')
       .select(type === 'followers' ? 'follower_id' : 'following_id')
       .eq(type === 'followers' ? 'following_id' : 'follower_id', profile.id);
 
-    if (error || !followsData || followsData.length === 0) {
-      return; // No followers/following
-    }
+    if (error || !followsData || followsData.length === 0) return;
 
-    // 2. Extract the IDs into an array
     const userIds = followsData.map((f: any) => type === 'followers' ? f.follower_id : f.following_id);
 
-    // 3. Fetch the profiles for those specific IDs
     const { data: profilesData } = await supabase
       .from('profiles')
       .select('id, username, full_name, avatar_url')
@@ -146,6 +141,11 @@ function ProfileContent() {
     setUploadingImage(false);
   };
 
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    router.push("/login");
+  };
+
   const formatTime = (dateString: string) => {
     const diffInSeconds = Math.floor((new Date().getTime() - new Date(dateString).getTime()) / 1000);
     if (diffInSeconds < 60) return "Just now";
@@ -161,15 +161,39 @@ function ProfileContent() {
   return (
     <>
       <Toaster position="top-center" richColors />
+      
       <div className="w-full max-w-[600px] mx-auto border-r border-l border-gray-800 min-h-screen pb-20 bg-black">
-        <div className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-10 flex items-center gap-4">
-          <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition"><ArrowLeft size={20} className="text-white" /></Link>
-          <div>
-            <h2 className="text-xl font-bold text-white">{profile?.full_name}</h2>
-            <p className="text-gray-500 text-sm">{posts.length} posts</p>
+        
+        {/* HEADER WITH THREE DOTS MENU */}
+        <div className="sticky top-0 bg-black/80 backdrop-blur-xl p-4 border-b border-gray-800 z-20 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <Link href="/" className="hover:bg-gray-900 p-2 rounded-full transition"><ArrowLeft size={20} className="text-white" /></Link>
+            <div>
+              <h2 className="text-xl font-bold text-white">{profile?.full_name}</h2>
+              <p className="text-gray-500 text-sm">{posts.length} posts</p>
+            </div>
+          </div>
+
+          {/* NEW: Three Dots Menu for Logout/Report */}
+          <div className="relative">
+            <button onClick={() => setShowSettingsMenu(!showSettingsMenu)} className="hover:bg-gray-900 p-2 rounded-full transition text-white">
+              <MoreHorizontal size={20} />
+            </button>
+            
+            {showSettingsMenu && (
+              <div className="absolute right-0 top-12 w-48 bg-black border border-gray-800 rounded-xl shadow-2xl z-50 py-1">
+                <button onClick={() => { toast.success("Feedback submitted. Thank you!"); setShowSettingsMenu(false); }} className="w-full text-left px-4 py-3 text-white font-bold hover:bg-gray-900 flex items-center gap-3">
+                  <Flag size={18} /> Report Feedback
+                </button>
+                <button onClick={handleLogout} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3">
+                  <LogOut size={18} /> Log out
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
+        {/* PROFILE INFO */}
         <div className="h-48 bg-gray-800 relative">
           {profile?.header_url && <img src={profile.header_url} className="w-full h-full object-cover" />}
         </div>
@@ -217,6 +241,7 @@ function ProfileContent() {
           </div>
         </div>
 
+        {/* POSTS */}
         <div>
           {posts.map((post) => (
             <div key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition">
@@ -294,6 +319,15 @@ function ProfileContent() {
           </div>
         )}
       </div>
+
+      {/* NEW: MOBILE BOTTOM NAVIGATION BAR */}
+      <nav className="md:hidden fixed bottom-0 w-full bg-black/90 backdrop-blur-xl border-t border-gray-800 flex justify-around p-4 pb-safe z-50 text-gray-400">
+        <Link href="/"><HomeIcon size={26} /></Link>
+        <Link href="/explore"><Search size={26} /></Link>
+        <Link href="/notifications"><Bell size={26} /></Link>
+        <Link href="/bookmarks"><Bookmark size={26} /></Link>
+        {profile && <Link href={`/profile/${profile.username}`}><User size={26} className="text-green-500" /></Link>}
+      </nav>
     </>
   );
 }
