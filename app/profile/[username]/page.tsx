@@ -187,6 +187,20 @@ function ProfileContent() {
       return;
     }
 
+    // STRICT NAME VALIDATION
+    if (editName.length > 50) {
+      toast.error("Name cannot exceed 50 characters.");
+      setUploadingImage(false);
+      return;
+    }
+
+    // STRICT BIO VALIDATION
+    if (editBio.length > 160) {
+      toast.error("Bio cannot exceed 160 characters.");
+      setUploadingImage(false);
+      return;
+    }
+
     // UNIQUE USERNAME CHECK
     if (editUsername !== profile.username) {
       const { data: existingUser } = await supabase
@@ -297,7 +311,7 @@ function ProfileContent() {
               <ArrowLeft size={20} className="text-white" />
             </Link>
             <div>
-              <h2 className="text-xl font-bold text-white">{profile?.full_name}</h2>
+              <h2 className="text-xl font-bold text-white truncate max-w-[200px]">{profile?.full_name}</h2>
               <p className="text-gray-500 text-sm">{posts.length} posts</p>
             </div>
           </div>
@@ -358,9 +372,9 @@ function ProfileContent() {
         </div>
 
         <div className="mt-20 px-4 pb-4 border-b border-gray-800">
-          <h1 className="text-2xl font-bold text-white leading-tight">{profile?.full_name}</h1>
+          <h1 className="text-2xl font-bold text-white leading-tight break-words">{profile?.full_name}</h1>
           <p className="text-gray-500">@{profile?.username}</p>
-          {profile?.bio && <p className="mt-4 text-white text-[15px] whitespace-pre-wrap">{profile.bio}</p>}
+          {profile?.bio && <p className="mt-4 text-white text-[15px] whitespace-pre-wrap break-words">{profile.bio}</p>}
           
           <div className="flex flex-wrap items-center gap-4 mt-4 text-gray-500 text-sm">
             <div className="flex items-center gap-1"><MapPin size={16} /><span>Earth</span></div>
@@ -388,8 +402,8 @@ function ProfileContent() {
               <div className="w-full relative">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-white">{profile?.full_name}</span>
-                    <span className="text-gray-500 text-sm">@{profile?.username} · {formatTime(post.created_at)}</span>
+                    <span className="font-bold text-white truncate max-w-[150px]">{profile?.full_name}</span>
+                    <span className="text-gray-500 text-sm truncate">@{profile?.username} · {formatTime(post.created_at)}</span>
                   </div>
                   {isOwnProfile && (
                     <button onClick={(e) => { e.preventDefault(); setPostToDelete(post.id); }} className="text-gray-500 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
@@ -397,7 +411,7 @@ function ProfileContent() {
                     </button>
                   )}
                 </div>
-                {post.content && <p className="mt-1 text-[15px] text-white leading-relaxed whitespace-pre-wrap">{post.content}</p>}
+                {post.content && <p className="mt-1 text-[15px] text-white leading-relaxed whitespace-pre-wrap break-words">{post.content}</p>}
                 {post.image_url && <div className="mt-3 rounded-2xl overflow-hidden border border-gray-800"><img src={post.image_url} alt="Post" className="w-full object-cover" /></div>}
               </div>
             </Link>
@@ -457,7 +471,7 @@ function ProfileContent() {
                   <Link href={`/profile/${user.username}`} key={i} onClick={() => setShowFollowersModal(false)} className="p-4 border-b border-gray-800 flex items-center gap-3 hover:bg-gray-900/50 transition cursor-pointer">
                     <img src={user.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
                     <div>
-                      <p className="font-bold text-white leading-tight">{user.full_name}</p>
+                      <p className="font-bold text-white leading-tight truncate max-w-[150px]">{user.full_name}</p>
                       <p className="text-gray-500 text-sm">@{user.username}</p>
                     </div>
                   </Link>
@@ -491,7 +505,7 @@ function ProfileContent() {
                   </label>
                 </div>
                 
-                {/* 🔥 STRICT USERNAME LIMIT FIX 🔥 */}
+                {/* Username Input */}
                 <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
                   <label className="text-gray-500 text-xs font-bold flex justify-between">
                     <span>Username</span>
@@ -511,13 +525,42 @@ function ProfileContent() {
                   />
                 </div>
 
+                {/* Name Input with Limit */}
                 <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
-                  <label className="text-gray-500 text-xs font-bold">Name</label>
-                  <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-transparent outline-none text-white mt-1" />
+                  <label className="text-gray-500 text-xs font-bold flex justify-between">
+                    <span>Name</span>
+                    <span className={editName.length > 50 ? "text-red-500" : "text-gray-500"}>
+                      {editName.length}/50
+                    </span>
+                  </label>
+                  <input 
+                    type="text" 
+                    value={editName} 
+                    onChange={(e) => {
+                      if (e.target.value.length <= 50) setEditName(e.target.value);
+                    }} 
+                    className="w-full bg-transparent outline-none text-white mt-1" 
+                    placeholder="Your display name"
+                  />
                 </div>
+
+                {/* Bio Input with Limit */}
                 <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
-                  <label className="text-gray-500 text-xs font-bold">Bio</label>
-                  <textarea value={editBio} onChange={(e) => setEditBio(e.target.value)} className="w-full bg-transparent outline-none text-white mt-1 resize-none" rows={3} />
+                  <label className="text-gray-500 text-xs font-bold flex justify-between">
+                    <span>Bio</span>
+                    <span className={editBio.length > 160 ? "text-red-500" : "text-gray-500"}>
+                      {editBio.length}/160
+                    </span>
+                  </label>
+                  <textarea 
+                    value={editBio} 
+                    onChange={(e) => {
+                      if (e.target.value.length <= 160) setEditBio(e.target.value);
+                    }} 
+                    className="w-full bg-transparent outline-none text-white mt-1 resize-none" 
+                    rows={3}
+                    placeholder="Tell us about yourself"
+                  />
                 </div>
               </div>
             </div>

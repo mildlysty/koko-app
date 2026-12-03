@@ -106,18 +106,17 @@ export default function HomePage() {
 
     const channel = supabase.channel('realtime-feed')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-        if (payload.eventType === 'INSERT') fetchPosts(); // Refresh to get the profile join
+        if (payload.eventType === 'INSERT') fetchPosts(); 
         if (payload.eventType === 'UPDATE') setPosts(prev => prev.map(p => p.id === payload.new.id ? { ...p, views: payload.new.views } : p));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reposts' }, () => fetchPosts())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'replies' }, () => { fetchPosts(); if (replyingTo) fetchReplies(replyingTo.id); })
       
-      // 🔥 SYNC PROFILE UPDATES (Name, Username, Avatar) 🔥
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload) => {
          if (payload.new.id === userId) {
              setUserProfile(payload.new);
-             fetchPosts(); // Refresh the feed instantly
+             fetchPosts(); 
          }
       })
       
@@ -167,21 +166,27 @@ export default function HomePage() {
   };
 
   const fetchPosts = async () => {
-    // 🔥 FETCH LIVE PROFILE DATA FOR EACH POST 🔥
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("posts")
       .select(`*, profiles (username, full_name, avatar_url), likes (user_id), replies (count), reposts (user_id)`)
       .order("created_at", { ascending: false });
       
+    if (error) {
+      console.error("Feed error:", error);
+      toast.error("Failed to load feed.");
+      setLoading(false);
+      return;
+    }
+
     if (data) {
       const formattedData = data.map(post => {
-        // Use live profile data, fallback to old post data if profile is missing
-        const liveProfile = post.profiles;
+        // Safe fallback if profile is missing
+        const liveProfile = post.profiles || {};
         return {
           ...post,
-          user_name: liveProfile?.username || post.user_name, // Use username for links
-          full_name: liveProfile?.full_name || post.user_name, // Use full_name for display
-          avatar_url: liveProfile?.avatar_url || post.avatar_url
+          display_name: liveProfile.full_name || post.user_name || "User",
+          display_username: liveProfile.username || post.user_name || "user",
+          display_avatar: liveProfile.avatar_url || post.avatar_url || "/logo.png"
         };
       });
       setPosts(formattedData);
@@ -246,7 +251,7 @@ export default function HomePage() {
     }
     const { error } = await supabase.from("posts").insert([{ 
       content: newPost, 
-      user_name: userProfile.username, // Save username for link fallback
+      user_name: userProfile.username,
       user_id: userId, 
       image_url: uploadedImageUrl, 
       avatar_url: userProfile.avatar_url, 
@@ -342,7 +347,7 @@ export default function HomePage() {
     e.preventDefault(); e.stopPropagation();
     const url = `${window.location.origin}/post/${post.id}`;
     if (navigator.share) {
-      try { await navigator.share({ title: `${post.full_name} on KOKO`, text: post.content || "Check out this post on KOKO!", url }); } catch (err) {}
+      try { await navigator.share({ title: `${post.display_name} on KOKO`, text: post.content || "Check out this post on KOKO!", url }); } catch (err) {}
     } else {
       await navigator.clipboard.writeText(url);
       toast.success("Link copied to clipboard!");
@@ -416,7 +421,7 @@ export default function HomePage() {
           <div className="flex items-center justify-between p-3 hover:bg-gray-900 rounded-full cursor-pointer transition mb-4">
             <div className="flex items-center gap-3">
               <img src={userProfile?.avatar_url || "/logo.png"} alt="User" className="w-10 h-10 rounded-full object-cover bg-gray-700" />
-              <div className="hidden lg:block"><p className="font-bold text-sm text-white">{userProfile?.full_name}</p><p className="text-gray-500 text-sm">@{userProfile?.username}</p></div>
+              <div className="hidden lg:block"><p className="font-bold text-sm text-white truncate max-w-[120px]">{userProfile?.full_name}</p><p className="text-gray-500 text-sm truncate max-w-[120px]">@{userProfile?.username}</p></div>
             </div>
             <button onClick={handleLogout} className="text-gray-500 hover:text-red-500 transition p-2 hidden lg:block"><LogOut size={20} /></button>
           </div>
@@ -466,29 +471,33 @@ export default function HomePage() {
                 </div>
               ))}
             </div>
+          ) : posts.filter(post => !mutedUsers.includes(post.user_id) && !blockedUsers.includes(post.user_id)).length === 0 ? (
+             <div className="p-8 text-center text-gray-500 mt-10">
+                <p className="text-xl font-bold text-white mb-2">Welcome to KOKO!</p>
+                <p>No posts to show yet. Be the first to post something!</p>
+             </div>
           ) : posts.filter(post => !mutedUsers.includes(post.user_id) && !blockedUsers.includes(post.user_id)).map((post) => {
             const isLikedByMe = post.likes?.some((like: any) => like.user_id === userId);
             const isRepostedByMe = post.reposts?.some((r: any) => r.user_id === userId);
             const isBookmarked = bookmarkedPosts.includes(post.id);
             const url = extractUrl(post.content);
             
-            // Uses the cleaned username for the link
-            const profileLink = `/profile/${(post.user_name || "").replace(/\s+/g, '')}`;
+            const profileLink = `/profile/${(post.display_username || "").replace(/\s+/g, '')}`;
 
             return (
               <Link href={`/post/${post.id}`} key={post.id} className="p-4 border-b border-gray-800 flex gap-3 hover:bg-gray-900/30 transition relative cursor-pointer block">
                 <ViewTracker postId={post.id} onViewed={() => handlePostViewed(post.id)} />
 
                 <Link href={profileLink} className="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0 overflow-hidden cursor-pointer" onClick={(e) => e.stopPropagation()}>
-                  <img src={post.avatar_url || "/logo.png"} alt="User" className="w-full h-full object-cover" />
+                  <img src={post.display_avatar} alt="User" className="w-full h-full object-cover" />
                 </Link>
                 <div className="w-full">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
-                      <Link href={profileLink} className="font-bold hover:underline text-white" onClick={(e) => e.stopPropagation()}>
-                        {post.full_name}
+                    <div className="flex items-center gap-1 overflow-hidden">
+                      <Link href={profileLink} className="font-bold hover:underline text-white truncate max-w-[120px]" onClick={(e) => e.stopPropagation()}>
+                        {post.display_name}
                       </Link>
-                      <span className="text-gray-500 text-sm">@{post.user_name} · {formatTime(post.created_at)}</span>
+                      <span className="text-gray-500 text-sm truncate">@{post.display_username} · {formatTime(post.created_at)}</span>
                     </div>
                     <div className="relative">
                       <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); setActiveMenu(activeMenu === post.id ? null : post.id); }} className="text-gray-500 hover:text-green-500 transition p-1 rounded-full hover:bg-green-500/10"><MoreHorizontal size={18} /></button>
@@ -508,7 +517,7 @@ export default function HomePage() {
                     </div>
                   </div>
 
-                  {post.content && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap text-white">{post.content}</p>}
+                  {post.content && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-white">{post.content}</p>}
                   
                   {url && !post.image_url && <div onClick={e => e.stopPropagation()}><LinkPreview url={url} /></div>}
                   {post.image_url && (
@@ -517,7 +526,8 @@ export default function HomePage() {
                     </div>
                   )}
                   
-                  <div className="flex justify-between mt-1 text-gray-500 max-w-[425px]">
+                  {/* ACTION BUTTONS FIXED HERE */}
+                  <div className="flex justify-between mt-1 text-gray-500 w-full max-w-md">
                     <button onClick={(e) => openReplyModal(e, post)} className="hover:text-blue-400 transition flex items-center gap-1 text-sm group"><div className="p-2 rounded-full group-hover:bg-blue-500/10 transition"><Mail size={18}/></div><span>{post.replies?.[0]?.count || ""}</span></button>
                     <button onClick={(e) => handleRepost(e, post, isRepostedByMe)} className={`transition flex items-center gap-1 text-sm group ${isRepostedByMe ? "text-green-500" : "hover:text-green-400"}`}><div className="p-2 rounded-full group-hover:bg-green-500/10 transition"><Repeat size={18}/></div><span>{post.reposts?.length || ""}</span></button>
                     <button onClick={(e) => handleLike(e, post, isLikedByMe)} className={`transition flex items-center gap-1 text-sm group ${isLikedByMe ? "text-pink-500" : "hover:text-pink-500"}`}><div className="p-2 rounded-full group-hover:bg-pink-500/10 transition"><Heart size={18} fill={isLikedByMe ? "currentColor" : "none"} /></div><span>{formatNumber(post.likes?.length || 0)}</span></button>
@@ -558,8 +568,8 @@ export default function HomePage() {
                   <div className="flex items-center gap-3">
                     <img src={u.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full object-cover bg-gray-700" />
                     <div>
-                      <p className="font-bold text-sm text-white leading-tight">{u.full_name}</p>
-                      <p className="text-gray-500 text-sm">@{u.username}</p>
+                      <p className="font-bold text-sm text-white leading-tight truncate max-w-[100px]">{u.full_name}</p>
+                      <p className="text-gray-500 text-sm truncate max-w-[100px]">@{u.username}</p>
                     </div>
                   </div>
                   <button className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full hover:bg-gray-200 transition">Follow</button>
@@ -588,9 +598,9 @@ export default function HomePage() {
             </div>
             
             <div className="flex gap-3 mb-4">
-              <img src={replyingTo.avatar_url || "/logo.png"} className="w-10 h-10 rounded-full" />
+              <img src={replyingTo.display_avatar || "/logo.png"} className="w-10 h-10 rounded-full" />
               <div>
-                <p className="font-bold text-white text-sm">{replyingTo.full_name}</p>
+                <p className="font-bold text-white text-sm">{replyingTo.display_name}</p>
                 <p className="text-gray-400 text-sm">{replyingTo.content}</p>
               </div>
             </div>
