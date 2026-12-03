@@ -34,6 +34,10 @@ function ProfileContent() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // Post Deletion State
+  const [postToDelete, setPostToDelete] = useState<number | null>(null);
+  const [isDeletingPost, setIsDeletingPost] = useState(false);
+
   const router = useRouter();
 
   useEffect(() => {
@@ -137,35 +141,37 @@ function ProfileContent() {
   const handleDeleteAccount = async () => {
     setIsDeleting(true);
     try {
-      // 1. Call our secure API to delete the Auth User (cascades to profiles, posts, etc.)
       const res = await fetch('/api/delete-account', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: currentUser.id })
       });
-
       const data = await res.json();
-
       if (data.error) throw new Error(data.error);
 
-      // 2. Log out the user and redirect
       toast.success("Account deleted permanently.");
       await supabase.auth.signOut();
       router.push("/login");
-      
     } catch (error: any) {
       toast.error("Failed to delete account: " + error.message);
       setIsDeleting(false);
     }
   };
 
-  const handleDeletePost = async (postId: number) => {
-    if (!confirm("Are you sure you want to delete this post?")) return;
-    const { error } = await supabase.from("posts").delete().eq("id", postId);
+  const confirmDeletePost = async () => {
+    if (!postToDelete) return;
+    setIsDeletingPost(true);
+    
+    const { error } = await supabase.from("posts").delete().eq("id", postToDelete);
+    
     if (!error) {
-      setPosts(prev => prev.filter(p => p.id !== postId));
+      setPosts(prev => prev.filter(p => p.id !== postToDelete));
       toast.success("Post deleted.");
+      setPostToDelete(null);
+    } else {
+      toast.error("Failed to delete post.");
     }
+    setIsDeletingPost(false);
   };
 
   const formatTime = (dateString: string) => {
@@ -275,9 +281,8 @@ function ProfileContent() {
                     <span className="font-bold text-white">{profile?.full_name}</span>
                     <span className="text-gray-500 text-sm">@{profile?.username} · {formatTime(post.created_at)}</span>
                   </div>
-                  {/* DELETE POST BUTTON (Only visible on your own posts) */}
                   {isOwnProfile && (
-                    <button onClick={() => handleDeletePost(post.id)} className="text-gray-500 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
+                    <button onClick={() => setPostToDelete(post.id)} className="text-gray-500 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
                       <Trash2 size={16} />
                     </button>
                   )}
@@ -307,6 +312,31 @@ function ProfileContent() {
                   </button>
                   <button onClick={handleDeleteAccount} disabled={isDeleting} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50">
                     {isDeleting ? "Deleting..." : "Yes, Delete"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DELETE POST MODAL */}
+        {postToDelete && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4">
+            <div className="bg-black border border-red-900/50 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+              <div className="flex flex-col items-center text-center">
+                <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mb-4">
+                  <AlertTriangle size={32} className="text-red-500" />
+                </div>
+                <h2 className="text-2xl font-bold text-white mb-2">Delete Post?</h2>
+                <p className="text-gray-400 mb-6">
+                  This will permanently delete your post. This action cannot be undone.
+                </p>
+                <div className="flex gap-3 w-full">
+                  <button onClick={() => setPostToDelete(null)} className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-full hover:bg-gray-700 transition">
+                    Cancel
+                  </button>
+                  <button onClick={confirmDeletePost} disabled={isDeletingPost} className="flex-1 bg-red-500 text-white font-bold py-3 rounded-full hover:bg-red-600 transition disabled:opacity-50">
+                    {isDeletingPost ? "Deleting..." : "Delete"}
                   </button>
                 </div>
               </div>
