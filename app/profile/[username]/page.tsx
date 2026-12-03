@@ -15,7 +15,7 @@ function ProfileContent() {
   const params = useParams();
   const rawUsername = params.username as string;
   
-  // 🔥 FIX 1: Clean the URL. Removes the "%20" and spaces.
+  // Clean the URL (remove spaces, decode URI)
   const username = decodeURIComponent(rawUsername).replace(/\s+/g, '');
   
   const [profile, setProfile] = useState<any>(null);
@@ -32,8 +32,10 @@ function ProfileContent() {
   const [modalTitle, setModalTitle] = useState("");
   const [modalType, setModalType] = useState<'followers' | 'following'>('followers');
 
+  // Editing State
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
+  const [editUsername, setEditUsername] = useState(""); // NEW
   const [editBio, setEditBio] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
 
@@ -63,7 +65,6 @@ function ProfileContent() {
     const { data: { session } } = await supabase.auth.getSession();
     if (session) setCurrentUser(session.user);
     
-    // 🔥 FIX 2: Use .ilike() so it ignores capitalization
     const { data: profileData } = await supabase
       .from("profiles")
       .select("*")
@@ -77,6 +78,7 @@ function ProfileContent() {
     
     setProfile(profileData);
     setEditName(profileData.full_name || "");
+    setEditUsername(profileData.username || ""); // Set initial username for editing
     setEditBio(profileData.bio || "");
 
     if (session && session.user.id !== profileData.id) {
@@ -102,7 +104,6 @@ function ProfileContent() {
     setFollowersCount(followers || 0);
     setFollowingCount(following || 0);
 
-    // 🔥 FIX 3: Fetch posts by user_id (not user_name) to guarantee they show up
     const { data: postsData } = await supabase
       .from("posts")
       .select("*")
@@ -151,10 +152,20 @@ function ProfileContent() {
       setUploadingImage(true);
       const file = event.target.files[0];
       if (!file) return;
+
+      // 🔥 UPLOAD LIMIT: 2MB max
+      const MAX_SIZE = 2 * 1024 * 1024; 
+      if (file.size > MAX_SIZE) {
+        toast.error("Image is too large. Max size is 2MB.");
+        setUploadingImage(false);
+        return;
+      }
+
       const fileExt = file.name.split('.').pop();
       const fileName = `${profile.id}-${Math.random()}.${fileExt}`;
       const { error: uploadError } = await supabase.storage.from('media').upload(`${type}/${fileName}`, file);
       if (uploadError) throw uploadError;
+      
       const { data } = supabase.storage.from('media').getPublicUrl(`${type}/${fileName}`);
       await supabase.from('profiles').update({ [type]: data.publicUrl }).eq('id', profile.id);
       setProfile((prev: any) => ({ ...prev, [type]: data.publicUrl }));
@@ -168,10 +179,48 @@ function ProfileContent() {
 
   const saveProfileChanges = async () => {
     setUploadingImage(true);
-    await supabase.from("profiles").update({ full_name: editName, bio: editBio }).eq("id", profile.id);
-    setProfile((prev: any) => ({ ...prev, full_name: editName, bio: editBio }));
-    setIsEditing(false);
-    toast.success("Profile saved!");
+    
+    // 🔥 UNIQUE USERNAME CHECK
+    if (editUsername !== profile.username) {
+      const { data: existingUser } = await supabase
+        .from("profiles")
+        .select("id")
+        .ilike("username", editUsername)
+        .single();
+
+      if (existingUser) {
+        toast.error("Username is already taken. Please choose another.");
+        setUploadingImage(false);
+        return;
+      }
+    }
+
+    // Validate username (no spaces, 3-15 chars)
+    if (editUsername.length < 3 || editUsername.length > 15) {
+      toast.error("Username must be between 3 and 15 characters.");
+      setUploadingImage(false);
+      return;
+    }
+
+    // Update the profile in Supabase
+    const { error } = await supabase.from("profiles").update({ 
+      username: editUsername,
+      full_name: editName, 
+      bio: editBio 
+    }).eq("id", profile.id);
+
+    if (error) {
+      toast.error("Failed to save: " + error.message);
+    } else {
+      setProfile((prev: any) => ({ ...prev, username: editUsername, full_name: editName, bio: editBio }));
+      setIsEditing(false);
+      toast.success("Profile saved!");
+      
+      // If the username changed, update the URL to reflect the new username
+      if (editUsername !== username) {
+        router.push(`/profile/${editUsername}`);
+      }
+    }
     setUploadingImage(false);
   };
 
@@ -264,7 +313,6 @@ function ProfileContent() {
                   <Flag size={18} /> Report Feedback
                 </button>
                 
-                {/* 🔥 FIX 4: Only show Logout/Delete if it is YOUR profile 🔥 */}
                 {isOwnProfile && (
                   <>
                     <button onClick={() => { setShowSettingsMenu(false); setShowDeleteModal(true); }} className="w-full text-left px-4 py-3 text-red-500 font-bold hover:bg-red-500/10 flex items-center gap-3 border-t border-gray-800">
@@ -442,6 +490,18 @@ function ProfileContent() {
                     <Camera className="text-white" size={16} /><input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'avatar_url')} />
                   </label>
                 </div>
+                
+                {/* NEW: Username Input */}
+                <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
+                  <label className="text-gray-500 text-xs font-bold">Username</label>
+                  <input 
+                    type="text" 
+                    value={editUsername} 
+                    onChange={(e) => setEditUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))} 
+                    className="w-full bg-transparent outline-none text-white mt-1" 
+                  />
+                </div>
+
                 <div className="border border-gray-700 rounded-lg p-3 focus-within:border-green-500 transition">
                   <label className="text-gray-500 text-xs font-bold">Name</label>
                   <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-transparent outline-none text-white mt-1" />
