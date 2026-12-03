@@ -8,8 +8,8 @@ import StartupSplash from "./StartupSplash";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "KOKO - Live Feed",
-  description: "The unique live social feed.",
+  title: "Home / KOKO",
+  description: "Connect, share and chat on KOKO.",
 };
 
 export const viewport: Viewport = {
